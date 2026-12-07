@@ -1,14 +1,28 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
 import { X } from 'lucide-react';
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   tone?: 'default' | 'error';
+  action?: ToastAction;
 }
 
+export type ToastOptions =
+  | 'default'
+  | 'error'
+  | {
+      tone?: 'default' | 'error';
+      action?: ToastAction;
+    };
+
 interface ToastContextValue {
-  toast: (message: string, tone?: 'default' | 'error') => void;
+  toast: (message: string, toneOrOpts?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -21,10 +35,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (message: string, tone: 'default' | 'error' = 'default') => {
+    (message: string, toneOrOpts: ToastOptions = 'default') => {
+      const opts = typeof toneOrOpts === 'string' ? { tone: toneOrOpts } : toneOrOpts;
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setItems((prev) => [...prev.slice(-3), { id, message, tone }]);
-      window.setTimeout(() => dismiss(id), 3600);
+      setItems((prev) => [
+        ...prev.slice(-3),
+        { id, message, tone: opts.tone ?? 'default', action: opts.action },
+      ]);
+      window.setTimeout(() => dismiss(id), opts.action ? 6500 : 3600);
     },
     [dismiss],
   );
@@ -48,7 +66,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               boxShadow: 'var(--shadow-float)',
             }}
           >
-            <span>{item.message}</span>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span>{item.message}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismiss(item.id);
+                    item.action?.onClick();
+                  }}
+                  className="font-medium underline underline-offset-2 text-[var(--accent)] hover:text-[var(--text)] cursor-pointer whitespace-nowrap"
+                >
+                  {item.action.label}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => dismiss(item.id)}

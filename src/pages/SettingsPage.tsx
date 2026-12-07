@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Copy, KeyRound, Plus, RefreshCw, X } from 'lucide-react';
+import { Copy, KeyRound, Play, Plus, RefreshCw, X } from 'lucide-react';
 import { SUPABASE_URL, supabase } from '../lib/supabase';
 import { formatDateTime } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { StatusDot } from '../components/ui/StatusDot';
-import type { ActivityLogRow, AppRole, SettingsRow, TeamUser } from '../types/database';
+import type { ActivityLogRow, AiAutoStatus, AppRole, SettingsRow, TeamUser } from '../types/database';
 
 type SettingsTab = 'users' | 'ai' | 'ingestion' | 'activity';
 
@@ -20,7 +21,18 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
 ];
 
 export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('users');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab: SettingsTab = SETTINGS_TABS.some((t) => t.id === tabParam)
+    ? (tabParam as SettingsTab)
+    : 'users';
+
+  const setActiveTab = (tab: SettingsTab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'users') next.delete('tab');
+    else next.set('tab', tab);
+    setSearchParams(next, { replace: true });
+  };
 
   return (
     <div className="flex flex-1 flex-col min-h-0">
@@ -459,7 +471,7 @@ function AiSettingsSection() {
       const { data, error } = await supabase
         .from('settings')
         .select(
-          'id, ai_system_prompt, included_services, included_keywords, ai_model, ingest_api_key_preview, updated_at, updated_by',
+          'id, ai_system_prompt, included_services, included_keywords, ai_model, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_daily_cap, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
         )
         .eq('id', 1)
         .single();
@@ -468,11 +480,26 @@ function AiSettingsSection() {
     },
   });
 
+  const autoStatusQuery = useQuery<AiAutoStatus>({
+    queryKey: ['ai_auto_status'],
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_ai_auto_status');
+      if (error) throw error;
+      return data as AiAutoStatus;
+    },
+  });
+
   const [prompt, setPrompt] = useState('');
   const [servicesText, setServicesText] = useState('');
   const [keywordsText, setKeywordsText] = useState('');
   const [model, setModel] = useState('gpt-4o-mini');
+  const [autoEnabled, setAutoEnabled] = useState(false);
+  const [intervalMinutes, setIntervalMinutes] = useState('5');
+  const [batchSize, setBatchSize] = useState('50');
+  const [dailyCap, setDailyCap] = useState('1000');
   const [saving, setSaving] = useState(false);
+  const [runningNow, setRunningNow] = useState(false);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -480,11 +507,31 @@ function AiSettingsSection() {
       setServicesText((settingsQuery.data.included_services ?? []).join('\n'));
       setKeywordsText((settingsQuery.data.included_keywords ?? []).join(', '));
       setModel(settingsQuery.data.ai_model || 'gpt-4o-mini');
+      setAutoEnabled(Boolean(settingsQuery.data.ai_auto_enabled));
+      setIntervalMinutes(String(settingsQuery.data.ai_auto_interval_minutes ?? 5));
+      setBatchSize(String(settingsQuery.data.ai_auto_batch_size ?? 50));
+      setDailyCap(String(settingsQuery.data.ai_auto_daily_cap ?? 1000));
     }
   }, [settingsQuery.data]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedInterval = Number(intervalMinutes);
+    const parsedBatch = Number(batchSize);
+    const parsedCap = Number(dailyCap);
+    if (!Number.isInteger(parsedInterval) || parsedInterval < 1 || parsedInterval > 60) {
+      toast('Interval must be a whole number between 1 and 60 minutes', 'error');
+      return;
+    }
+    if (!Number.isInteger(parsedBatch) || parsedBatch < 10 || parsedBatch > 50) {
+      toast('Batch size must be a whole number between 10 and 50 posts', 'error');
+      return;
+    }
+    if (!Number.isInteger(parsedCap) || parsedCap < 0) {
+      toast('Daily cap must be 0 (unlimited) or a positive whole number', 'error');
+      return;
+    }
+
     const services = servicesText
       .split(/\r?\n|,/)
       .map((s) => s.trim())
@@ -502,6 +549,10 @@ function AiSettingsSection() {
         included_services: services,
         included_keywords: keywords,
         ai_model: model.trim() || 'gpt-4o-mini',
+        ai_auto_enabled: autoEnabled,
+        ai_auto_interval_minutes: parsedInterval,
+        ai_auto_batch_size: parsedBatch,
+        ai_auto_daily_cap: parsedCap,
         updated_by: user?.id ?? null,
       })
       .eq('id', 1);
@@ -513,7 +564,15 @@ function AiSettingsSection() {
         action: 'ai_settings_updated',
         entity_type: 'settings',
         entity_id: '1',
-        details: { model: model.trim(), services_count: services.length, keywords_count: keywords.length },
+        details: {
+          model: model.trim(),
+          services_count: services.length,
+          keywords_count: keywords.length,
+          ai_auto_enabled: autoEnabled,
+          ai_auto_interval_minutes: parsedInterval,
+          ai_auto_batch_size: parsedBatch,
+          ai_auto_daily_cap: parsedCap,
+        },
       });
     }
     setSaving(false);
@@ -525,7 +584,36 @@ function AiSettingsSection() {
 
     toast('AI classification settings saved');
     void queryClient.invalidateQueries({ queryKey: ['admin_settings'] });
+    void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
     void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+  };
+
+  const handleRunNow = async () => {
+    setRunningNow(true);
+    const { data, error } = await supabase.rpc('admin_trigger_auto_ai');
+    setRunningNow(false);
+
+    if (error) {
+      toast(error.message || 'Failed to trigger auto AI run', 'error');
+      return;
+    }
+
+    const res = (data ?? {}) as { fired?: boolean; reason?: string };
+    if (!res.fired) {
+      toast(res.reason || 'Auto classification skipped', 'error');
+      return;
+    }
+
+    toast('Auto classification run started');
+    for (const delay of [1000, 3000, 6000]) {
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['admin_settings'] });
+        void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+        void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+        void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+        void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+      }, delay);
+    }
   };
 
   if (settingsQuery.isLoading) {
@@ -596,6 +684,122 @@ function AiSettingsSection() {
             onChange={(e) => setKeywordsText(e.target.value)}
             className="font-mono-tabular text-[12px]"
           />
+        </div>
+      </div>
+
+      <div className="pt-4 border-t border-[var(--hairline)] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[13px] font-semibold text-[var(--text)]">Auto Mode (Server-side)</h3>
+            <p className="text-[12px] text-[var(--muted)]">
+              Automatically classifies newly ingested posts via pg_cron even when no browser is open.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={runningNow || saving}
+            onClick={() => void handleRunNow()}
+          >
+            <Play size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+            <span>{runningNow ? 'Starting…' : 'Run now'}</span>
+          </Button>
+        </div>
+
+        {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) >= 5 && (
+          <div
+            className="rounded-[4px] border px-3 py-2 text-[12px]"
+            style={{
+              borderColor: 'var(--status-brick)',
+              color: 'var(--status-brick)',
+              backgroundColor: 'var(--surface)',
+            }}
+          >
+            {settingsQuery.data?.ai_auto_disabled_reason ||
+              'Auto mode was disabled after 5 consecutive failures. Check OpenAI API key/settings and re-enable it below.'}
+          </div>
+        )}
+
+        <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-[var(--text)] cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={autoEnabled}
+            onChange={(e) => setAutoEnabled(e.target.checked)}
+            className="h-4 w-4 rounded-[3px] accent-[var(--accent)]"
+          />
+          <span>Enable automatic classification</span>
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label
+              htmlFor="ai-auto-interval"
+              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+            >
+              Interval (1–60 min)
+            </label>
+            <Input
+              id="ai-auto-interval"
+              type="number"
+              min={1}
+              max={60}
+              value={intervalMinutes}
+              onChange={(e) => setIntervalMinutes(e.target.value)}
+              className="font-mono-tabular"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="ai-auto-batch"
+              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+            >
+              Batch size (10–50 posts)
+            </label>
+            <Input
+              id="ai-auto-batch"
+              type="number"
+              min={10}
+              max={50}
+              value={batchSize}
+              onChange={(e) => setBatchSize(e.target.value)}
+              className="font-mono-tabular"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="ai-auto-cap"
+              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+            >
+              Daily cap (0 = unlimited)
+            </label>
+            <Input
+              id="ai-auto-cap"
+              type="number"
+              min={0}
+              value={dailyCap}
+              onChange={(e) => setDailyCap(e.target.value)}
+              className="font-mono-tabular"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1 font-mono-tabular text-[11.5px] text-[var(--muted)]">
+          <div>
+            Auto checked today:{' '}
+            {(autoStatusQuery.data?.checked_today ?? 0).toLocaleString()} /{' '}
+            {Number(dailyCap) > 0 ? Number(dailyCap).toLocaleString() : 'unlimited'}
+            {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) > 0 &&
+              ` · ${settingsQuery.data?.ai_auto_consecutive_failures} consecutive failure(s)`}
+          </div>
+          <div>
+            Last auto run:{' '}
+            {settingsQuery.data?.ai_auto_last_run_at
+              ? `${formatDateTime(settingsQuery.data.ai_auto_last_run_at)} · ${JSON.stringify(settingsQuery.data.ai_auto_last_result)}`
+              : 'Never'}
+          </div>
         </div>
       </div>
 
@@ -807,6 +1011,8 @@ const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   'raw_post.section.number_not_found': 'Moved post to Number Not Found',
   'raw_post.section.bulk_move': 'Bulk section move',
   ai_classification_run: 'Ran AI classification',
+  ai_classification_auto_run: 'Auto AI run',
+  ai_classification_auto_disabled: 'Auto AI paused (failures)',
   lead_created: 'Created Initial Lead',
   lead_status_changed: 'Changed lead status',
   user_created: 'Created user',

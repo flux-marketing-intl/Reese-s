@@ -35,6 +35,8 @@ Migrations live in `supabase/migrations/`:
 3. `20261206192500_grant_authenticated_table_privileges.sql` — Explicit least-privilege `GRANT` statements for `authenticated`.
 4. `20261206193000_grant_service_role_privileges.sql` — Full privileges for `service_role` used inside Edge Functions.
 5. `20261206194000_duplicate_phone_rpc.sql` — Digit-normalized duplicate phone lookup RPC (`find_duplicate_lead_by_phone`).
+6. `20261208003000_raw_posts_canonicalizer.sql` – `20261208005000_raw_post_section_history.sql` — Canonical post link/ID normalization, duplicate detection fields/RPCs, and raw post section movement history.
+7. `20261208010000_ai_check_and_auto_mode.sql` — Pending count & atomic batch-claiming RPCs, server-side Auto AI settings/status helpers, `pg_cron` + `pg_net` schedule (`reeses-auto-ai-classify`), and Vault secret (`ai_cron_secret`).
 
 Apply migrations to a linked Supabase project with:
 
@@ -49,7 +51,8 @@ Edge functions live in `supabase/functions/`:
 
 - `admin-users`: Admin-only user creation, password updates, role changes, account deactivation/reactivation, and ingestion API key rotation. (`verify_jwt: true`)
 - `ingest-raw-post`: Chrome extension ingestion endpoint authenticated via `x-api-key` header. Idempotent on `post_link` and computes `included_keyword` server-side when omitted. (`verify_jwt: false`)
-- `classify-raw-posts`: Batched (10 per request, max 50 per run) OpenAI classification with strict JSON schema validation, concurrency claims (`raw_post_ai_claims`), per-batch persistence, and activity logging. (`verify_jwt: true`)
+- `classify-raw-posts`: Batched (10 per request, max 50 per run) OpenAI classification supporting both explicit `postIds` and atomic `mode: 'next_pending'` selection/claiming, with strict JSON schema validation and per-batch persistence. (`verify_jwt: true`)
+- `classify-raw-posts-auto`: Server-side scheduled AI classification worker invoked by `pg_cron` + `pg_net` and authenticated solely via `x-cron-secret` checked in constant time against Vault (`ai_cron_secret`), with overlap protection, daily UTC cap enforcement, and a 5-failure circuit breaker. (`verify_jwt: false`)
 
 Deploy all functions:
 
@@ -57,7 +60,15 @@ Deploy all functions:
 supabase functions deploy admin-users
 supabase functions deploy ingest-raw-post --no-verify-jwt
 supabase functions deploy classify-raw-posts
+supabase functions deploy classify-raw-posts-auto --no-verify-jwt
 ```
+
+### Server-side Auto AI Setup (`pg_cron` + `pg_net`)
+
+1. Ensure the `pg_cron` and `pg_net` Postgres extensions are enabled (`20261208010000_ai_check_and_auto_mode.sql` enables them).
+2. Confirm a random shared secret named `ai_cron_secret` exists in Supabase Vault (`vault.secrets`). Migration `20261208010000_ai_check_and_auto_mode.sql` generates one automatically if absent.
+3. If deploying to a different Supabase project ref, update the Edge Function URL in `private.dispatch_auto_ai_classification(boolean)` to match `https://<your-project-ref>.supabase.co/functions/v1/classify-raw-posts-auto`.
+4. Set `OPENAI_API_KEY` in Edge Function secrets, open **Settings → AI Classification** as an admin, toggle **Enable automatic classification**, choose interval / batch size / daily cap, and click **Save Configuration**. Use **Run now** to test immediately.
 
 Set required Edge Function secrets:
 

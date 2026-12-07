@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatDateTime, formatRelativeTime, formatShortUrl, getViewerTimeZone } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
@@ -31,6 +32,7 @@ import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetails
 import {
   RAW_POST_SECTIONS,
   RAW_POST_STATUSES,
+  type AiAutoStatus,
   type InitialLead,
   type RawPost,
   type RawPostSection,
@@ -63,6 +65,7 @@ interface KeysetCursor {
 
 export function RawPostsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { isAdmin } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +110,7 @@ export function RawPostsPage() {
   const [convertPost, setConvertPost] = useState<RawPost | null>(null);
   const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
   const [classifying, setClassifying] = useState(false);
+  const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
 
   const {
     density,
@@ -150,6 +154,46 @@ export function RawPostsPage() {
       const { data, error } = await supabase.rpc('get_raw_post_summary', { p_tz: tz });
       if (error) throw error;
       return data as RawPostSummary;
+    },
+  });
+
+  // Live filtered pending AI check count RPC
+  const pendingCountQuery = useQuery<number>({
+    queryKey: [
+      'raw_posts_pending_count',
+      activeSection,
+      debouncedSearch,
+      statusFilter,
+      areaFilter,
+      keywordFilter,
+      accountFilter,
+      dateFrom,
+      dateTo,
+    ],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_raw_post_pending_count', {
+        p_section: activeSection,
+        p_search: debouncedSearch || null,
+        p_status: statusFilter || null,
+        p_area: areaFilter || null,
+        p_keyword: keywordFilter || null,
+        p_account: accountFilter || null,
+        p_date_from: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : null,
+        p_date_to: dateTo ? new Date(`${dateTo}T23:59:59.999`).toISOString() : null,
+      });
+      if (error) throw error;
+      return Number(data ?? 0);
+    },
+  });
+
+  // Server-side Auto AI status RPC
+  const autoStatusQuery = useQuery<AiAutoStatus>({
+    queryKey: ['ai_auto_status'],
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_ai_auto_status');
+      if (error) throw error;
+      return data as AiAutoStatus;
     },
   });
 
@@ -320,7 +364,25 @@ export function RawPostsPage() {
         () => {
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
           void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+          void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'activity_log' },
+        (payload) => {
+          const action = (payload.new as { action?: string } | null)?.action;
+          if (
+            action === 'ai_classification_auto_run' ||
+            action === 'ai_classification_auto_disabled' ||
+            action === 'ai_classification_run' ||
+            action === 'ai_settings_updated'
+          ) {
+            void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+            void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+          }
         },
       )
       .subscribe();
@@ -406,20 +468,43 @@ export function RawPostsPage() {
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
   };
 
-  // AI classification
-  const handleRunAiClassification = async () => {
-    const ids = Array.from(selectedIds).map(Number);
-    if (ids.length === 0) return;
-    if (ids.length > 50) {
-      toast('Select at most 50 posts per AI classification run', 'error');
-      return;
+  // AI classification (supports next_pending batch and explicit row selection)
+  const handleRunAiClassification = async (mode: 'selected' | 'next_pending' = 'selected') => {
+    if (classifying) return;
+
+    let body: Record<string, unknown>;
+    if (mode === 'selected') {
+      const ids = Array.from(selectedIds).map(Number);
+      if (ids.length === 0) return;
+      if (ids.length > 50) {
+        toast('Select at most 50 posts per AI classification run', 'error');
+        return;
+      }
+      body = { postIds: ids };
+      setCheckingLabel(`Checking ${ids.length}…`);
+    } else {
+      const batchTarget = Math.min(pendingCountQuery.data ?? 50, 50) || 50;
+      setCheckingLabel(`Checking ${batchTarget}…`);
+      body = {
+        mode: 'next_pending',
+        limit: 50,
+        section: activeSection,
+        filters: {
+          search: debouncedSearch || undefined,
+          status: statusFilter || undefined,
+          area: areaFilter || undefined,
+          keyword: keywordFilter || undefined,
+          account: accountFilter || undefined,
+          dateFrom: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : undefined,
+          dateTo: dateTo ? new Date(`${dateTo}T23:59:59.999`).toISOString() : undefined,
+        },
+      };
     }
 
     setClassifying(true);
-    const { data, error } = await supabase.functions.invoke('classify-raw-posts', {
-      body: { postIds: ids },
-    });
+    const { data, error } = await supabase.functions.invoke('classify-raw-posts', { body });
     setClassifying(false);
+    setCheckingLabel(null);
 
     if (error) {
       toast(error.message || 'AI classification failed', 'error');
@@ -433,6 +518,7 @@ export function RawPostsPage() {
       skipped?: number;
       alreadyClaimed?: number;
       failedBatches?: number;
+      noPending?: boolean;
       message?: string;
       error?: string;
     };
@@ -442,16 +528,33 @@ export function RawPostsPage() {
     } else if (res.analyzed === 0 && res.message) {
       toast(res.message);
     } else {
-      const parts = [`Analyzed ${res.analyzed ?? 0}`, `${res.yes ?? 0} yes`, `${res.no ?? 0} no`];
-      if (res.skipped) parts.push(`${res.skipped} skipped`);
+      const parts = [
+        `Analyzed ${res.analyzed ?? 0}`,
+        `${res.yes ?? 0} yes`,
+        `${res.no ?? 0} no`,
+        `${res.skipped ?? 0} skipped`,
+      ];
       if (res.alreadyClaimed) parts.push(`${res.alreadyClaimed} claimed`);
       if (res.failedBatches) parts.push(`${res.failedBatches} batch failed`);
-      toast(parts.join(' · '), res.failedBatches ? 'error' : 'default');
+      toast(parts.join(' · '), {
+        tone: res.failedBatches ? 'error' : 'default',
+        action:
+          mode === 'next_pending' && !res.failedBatches && (res.analyzed ?? 0) > 0
+            ? {
+                label: 'Check 50 more',
+                onClick: () => void handleRunAiClassification('next_pending'),
+              }
+            : undefined,
+      });
     }
 
-    setSelectedIds(new Set());
+    if (mode === 'selected') {
+      setSelectedIds(new Set());
+    }
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+    void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
   };
 
   const columns = useMemo<ColumnDef<RawPost, unknown>[]>(
@@ -627,6 +730,8 @@ export function RawPostsPage() {
   ].filter(Boolean).length;
 
   const summary = summaryQuery.data;
+  const pendingCount = pendingCountQuery.data;
+  const autoStatus = autoStatusQuery.data;
   const rows = postsQuery.data?.rows ?? [];
   const totalRows = postsQuery.data?.total ?? 0;
 
@@ -644,6 +749,50 @@ export function RawPostsPage() {
               : 'Loading counts...'}
           </span>
         </div>
+
+        {autoStatus && (
+          <div className="font-mono-tabular text-[11.5px]">
+            {autoStatus.disabled_by_failures ? (
+              <span style={{ color: 'var(--status-brick)' }}>
+                Auto AI paused after repeated failures
+                {isAdmin ? (
+                  <>
+                    {' · '}
+                    <Link
+                      to="/settings?tab=ai"
+                      className="underline underline-offset-2 hover:text-[var(--text)]"
+                    >
+                      Review Settings
+                    </Link>
+                  </>
+                ) : (
+                  ' · Ask admin to review Settings'
+                )}
+              </span>
+            ) : autoStatus.enabled ? (
+              <span className="text-[var(--muted)]">
+                Auto AI on · every {autoStatus.interval_minutes} min ·{' '}
+                {autoStatus.last_run_at
+                  ? `last run ${formatRelativeTime(autoStatus.last_run_at)} · `
+                  : 'not run yet · '}
+                {autoStatus.checked_today.toLocaleString()} checked today
+              </span>
+            ) : (
+              <span className="text-[var(--muted)]">
+                {isAdmin ? (
+                  <Link
+                    to="/settings?tab=ai"
+                    className="underline-offset-2 hover:text-[var(--text)] hover:underline"
+                  >
+                    Auto AI off
+                  </Link>
+                ) : (
+                  'Auto AI off'
+                )}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Section Tabs */}
@@ -722,10 +871,14 @@ export function RawPostsPage() {
                 size="sm"
                 variant="primary"
                 disabled={classifying}
-                onClick={() => void handleRunAiClassification()}
+                onClick={() => void handleRunAiClassification('selected')}
               >
                 <Sparkles size={13} strokeWidth={1.5} />
-                <span>{classifying ? 'Classifying...' : 'Run AI classification'}</span>
+                <span>
+                  {classifying
+                    ? (checkingLabel ?? 'Checking…')
+                    : `AI check selected (${selectedArray.length})`}
+                </span>
               </Button>
 
               {selectedRows.length === 1 && (
@@ -906,6 +1059,35 @@ export function RawPostsPage() {
                   </Popover.Content>
                 </Popover.Portal>
               </Popover.Root>
+
+              {/* Always-visible AI check */}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={classifying || pendingCount === 0}
+                onClick={() => void handleRunAiClassification('next_pending')}
+                title="Classify the next 50 pending posts in this view (newest captured first)"
+              >
+                <Sparkles size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                {classifying ? (
+                  <span className="font-mono-tabular">{checkingLabel ?? 'Checking 50…'}</span>
+                ) : pendingCount === undefined ? (
+                  <span>
+                    AI check · <span className="font-mono-tabular text-[var(--muted)]">—</span>
+                  </span>
+                ) : pendingCount === 0 ? (
+                  <span>
+                    AI check · <span className="font-mono-tabular text-[var(--muted)]">nothing pending</span>
+                  </span>
+                ) : (
+                  <span>
+                    AI check ·{' '}
+                    <span className="font-mono-tabular">
+                      {pendingCount.toLocaleString()} pending
+                    </span>
+                  </span>
+                )}
+              </Button>
 
               {/* Active Filter Chips */}
               {statusFilter && (
