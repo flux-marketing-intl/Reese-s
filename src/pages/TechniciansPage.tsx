@@ -1,0 +1,861 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import * as Dialog from '@radix-ui/react-dialog';
+import * as Popover from '@radix-ui/react-popover';
+import {
+  Copy,
+  ExternalLink,
+  Filter,
+  Pencil,
+  Plus,
+  Rows3,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { formatDateTime, formatShortUrl } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { useGridPreferences } from '../hooks/useGridPreferences';
+import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
+import { DetailDrawer } from '../components/grid/DetailDrawer';
+import { PaginationBar } from '../components/grid/PaginationBar';
+import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
+import { Button, Textarea } from '../components/ui/Primitives';
+import { TechnicianDialog } from '../components/technicians/TechnicianDialog';
+import type { Technician } from '../types/database';
+
+const PAGE_SIZE = 200;
+
+const COLUMN_OPTIONS = [
+  { id: 'tech_name', label: 'Tech Name' },
+  { id: 'business_name', label: 'Business Name' },
+  { id: 'phone_number', label: 'Phone Number' },
+  { id: 'area', label: 'Area' },
+  { id: 'service', label: 'Service' },
+  { id: 'chat_link', label: 'Chat Link' },
+  { id: 'remarks', label: 'Remarks' },
+];
+
+function RemarksCell({
+  tech,
+  justSaved,
+  onSave,
+}: {
+  tech: Technician;
+  justSaved: boolean;
+  onSave: (tech: Technician, nextRemarks: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(tech.remarks);
+
+  useEffect(() => {
+    setDraft(tech.remarks);
+  }, [tech.remarks]);
+
+  const commit = () => {
+    if (draft !== tech.remarks) {
+      void onSave(tech, draft);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 min-w-0" onClick={(e) => e.stopPropagation()}>
+      <input
+        type="text"
+        value={draft}
+        aria-label={`Remarks for ${tech.tech_name}`}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setDraft(tech.remarks);
+            e.currentTarget.blur();
+          }
+        }}
+        placeholder="Add remarks..."
+        className="h-6 w-full min-w-0 rounded-[4px] border border-transparent bg-transparent px-1.5 -ml-1.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)] hover:border-[var(--hairline)] focus:border-[var(--accent)] focus:bg-[var(--surface)] transition-ui"
+      />
+      {justSaved && (
+        <span className="font-mono-tabular text-[11px] text-[var(--status-olive)] shrink-0">
+          saved
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function TechniciansPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { isAdmin, profile } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [areaFilter, setAreaFilter] = useState('');
+  const [serviceFilter, setServiceFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'created_at', desc: true }]);
+
+  const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
+  const [drawerTech, setDrawerTech] = useState<Technician | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(() => searchParams.get('action') === 'new');
+  const [editingTech, setEditingTech] = useState<Technician | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Technician | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [savedIndicatorId, setSavedIndicatorId] = useState<number | null>(null);
+  const [drawerRemarks, setDrawerRemarks] = useState('');
+
+  const {
+    density,
+    toggleDensity,
+    columnVisibility,
+    setColumnVisibility,
+    columnOrder,
+    setColumnOrder,
+    columnSizing,
+    setColumnSizing,
+  } = useGridPreferences(
+    'technicians',
+    COLUMN_OPTIONS.map((c) => c.id),
+  );
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new') {
+      setEditingTech(null);
+      setDialogOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 240);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    if (drawerTech) {
+      setDrawerRemarks(drawerTech.remarks || '');
+    }
+  }, [drawerTech]);
+
+  const filterOptionsQuery = useQuery<{ areas: string[]; services: string[] }>({
+    queryKey: ['technicians_filter_options'],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_technician_filter_options');
+      if (error) throw error;
+      return (data ?? { areas: [], services: [] }) as { areas: string[]; services: string[] };
+    },
+  });
+
+  const techsQuery = useQuery<{ rows: Technician[]; total: number }>({
+    queryKey: ['technicians_list', debouncedSearch, areaFilter, serviceFilter, page, sorting],
+    queryFn: async () => {
+      let query = supabase.from('technicians').select('*', { count: 'exact' });
+
+      if (areaFilter) query = query.eq('area', areaFilter);
+      if (serviceFilter) query = query.eq('service', serviceFilter);
+
+      if (debouncedSearch) {
+        const escaped = debouncedSearch.replace(/[,()]/g, '');
+        query = query.or(
+          `tech_name.ilike.%${escaped}%,business_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%,area.ilike.%${escaped}%,service.ilike.%${escaped}%,remarks.ilike.%${escaped}%`,
+        );
+      }
+
+      const sortCol = sorting[0]?.id || 'created_at';
+      const sortAsc = sorting[0] ? !sorting[0].desc : false;
+      query = query.order(sortCol, { ascending: sortAsc }).order('id', { ascending: sortAsc });
+
+      const from = (page - 1) * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+      query = query.range(from, to);
+
+      const { data, count, error } = await query;
+      if (error) throw error;
+      return { rows: (data ?? []) as Technician[], total: count ?? 0 };
+    },
+  });
+
+  const openIdParam = searchParams.get('openId');
+  useEffect(() => {
+    if (!openIdParam) return;
+    const idNum = Number(openIdParam);
+    if (!Number.isInteger(idNum)) return;
+    const existing = techsQuery.data?.rows.find((r) => r.id === idNum);
+    if (existing) {
+      setDrawerTech(existing);
+      setActiveRowId(existing.id);
+      return;
+    }
+    supabase
+      .from('technicians')
+      .select('*')
+      .eq('id', idNum)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setDrawerTech(data as Technician);
+          setActiveRowId(data.id);
+        }
+      });
+  }, [openIdParam, techsQuery.data?.rows]);
+
+  useEffect(() => {
+    const channel = supabase
+      .channel('technicians-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'technicians' },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['technicians_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [queryClient]);
+
+  const copyText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`${label} copied`);
+      } catch {
+        toast('Copy failed', 'error');
+      }
+    },
+    [toast],
+  );
+
+  const handleSaveRemarks = useCallback(
+    async (tech: Technician, nextRemarks: string) => {
+      const prevLists = queryClient.getQueriesData<{ rows: Technician[]; total: number }>({
+        queryKey: ['technicians_list'],
+      });
+      const nowIso = new Date().toISOString();
+      const editorName = profile?.full_name || profile?.email || 'Team Member';
+
+      queryClient.setQueriesData<{ rows: Technician[]; total: number }>(
+        { queryKey: ['technicians_list'] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                rows: old.rows.map((r) =>
+                  r.id === tech.id
+                    ? {
+                        ...r,
+                        remarks: nextRemarks,
+                        remarks_updated_by_name: editorName,
+                        remarks_updated_at: nowIso,
+                      }
+                    : r,
+                ),
+              }
+            : old,
+      );
+
+      if (drawerTech?.id === tech.id) {
+        setDrawerTech({
+          ...drawerTech,
+          remarks: nextRemarks,
+          remarks_updated_by_name: editorName,
+          remarks_updated_at: nowIso,
+        });
+      }
+
+      const { data, error } = await supabase
+        .from('technicians')
+        .update({ remarks: nextRemarks })
+        .eq('id', tech.id)
+        .select('*')
+        .single();
+
+      if (error) {
+        prevLists.forEach(([key, val]) => queryClient.setQueryData(key, val));
+        toast(error.message, 'error');
+        return;
+      }
+
+      if (data && drawerTech?.id === tech.id) {
+        setDrawerTech(data as Technician);
+      }
+
+      setSavedIndicatorId(tech.id);
+      window.setTimeout(() => {
+        setSavedIndicatorId((cur) => (cur === tech.id ? null : cur));
+      }, 2000);
+    },
+    [drawerTech, profile?.email, profile?.full_name, queryClient, toast],
+  );
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const { error } = await supabase.from('technicians').delete().eq('id', deleteTarget.id);
+    setDeleting(false);
+
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    if (drawerTech?.id === deleteTarget.id) setDrawerTech(null);
+    setDeleteTarget(null);
+    toast('Technician deleted');
+    void queryClient.invalidateQueries({ queryKey: ['technicians_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] });
+  };
+
+  const columns = useMemo<ColumnDef<Technician, unknown>[]>(
+    () => [
+      {
+        id: 'tech_name',
+        accessorKey: 'tech_name',
+        header: 'Tech Name',
+        size: 155,
+        cell: ({ row }) => (
+          <span className="font-medium text-[var(--text)] block truncate">
+            {row.original.tech_name}
+          </span>
+        ),
+      },
+      {
+        id: 'business_name',
+        accessorKey: 'business_name',
+        header: 'Business Name',
+        size: 185,
+        cell: ({ row }) => <TruncatedCell text={row.original.business_name} />,
+      },
+      {
+        id: 'phone_number',
+        accessorKey: 'phone_number',
+        header: 'Phone Number',
+        size: 165,
+        cell: ({ row }) => (
+          <div
+            className="flex items-center justify-between gap-1 min-w-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="font-mono-tabular text-[12px] truncate">
+              {row.original.phone_number || '—'}
+            </span>
+            {row.original.phone_number && (
+              <button
+                type="button"
+                aria-label="Copy phone number"
+                onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+              >
+                <Copy size={13} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: 'area',
+        accessorKey: 'area',
+        header: 'Area',
+        size: 145,
+        cell: ({ row }) => <TruncatedCell text={row.original.area} />,
+      },
+      {
+        id: 'service',
+        accessorKey: 'service',
+        header: 'Service',
+        size: 165,
+        cell: ({ row }) => <TruncatedCell text={row.original.service} />,
+      },
+      {
+        id: 'chat_link',
+        accessorKey: 'chat_link',
+        header: 'Chat Link',
+        size: 185,
+        enableSorting: false,
+        cell: ({ row }) =>
+          row.original.chat_link ? (
+            <div
+              className="flex items-center justify-between gap-1 min-w-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <a
+                href={row.original.chat_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline truncate"
+              >
+                {formatShortUrl(row.original.chat_link)}
+              </a>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label="Copy chat link"
+                  onClick={() => void copyText(row.original.chat_link, 'Chat link')}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                >
+                  <Copy size={13} strokeWidth={1.5} />
+                </button>
+                <a
+                  href={row.original.chat_link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open chat link"
+                  className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]"
+                >
+                  <ExternalLink size={13} strokeWidth={1.5} />
+                </a>
+              </div>
+            </div>
+          ) : (
+            <span className="text-[var(--muted)]">—</span>
+          ),
+      },
+      {
+        id: 'remarks',
+        accessorKey: 'remarks',
+        header: 'Remarks',
+        size: 290,
+        enableSorting: false,
+        cell: ({ row }) => (
+          <RemarksCell
+            tech={row.original}
+            justSaved={savedIndicatorId === row.original.id}
+            onSave={handleSaveRemarks}
+          />
+        ),
+      },
+    ],
+    [copyText, handleSaveRemarks, savedIndicatorId],
+  );
+
+  const rows = techsQuery.data?.rows ?? [];
+  const totalRows = techsQuery.data?.total ?? 0;
+  const activeFiltersCount = [areaFilter, serviceFilter].filter(Boolean).length;
+
+  return (
+    <div className="flex flex-1 flex-col min-h-0">
+      {/* Page Header */}
+      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+            Technicians
+          </h1>
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {`${totalRows.toLocaleString()} technicians · ${(filterOptionsQuery.data?.areas ?? []).length} areas`}
+          </span>
+        </div>
+
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => {
+            setEditingTech(null);
+            setDialogOpen(true);
+          }}
+        >
+          <Plus size={14} strokeWidth={1.5} />
+          <span>Add Technician</span>
+        </Button>
+      </div>
+
+      {/* Toolbar */}
+      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-t border-[var(--hairline)]">
+        <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+          <div className="relative w-full sm:w-64">
+            <Search
+              size={14}
+              strokeWidth={1.5}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, business, remarks (/)"
+              aria-label="Search technicians"
+              className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+            />
+          </div>
+
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <Button size="sm" variant="secondary">
+                <Filter size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                <span>Filters</span>
+                {activeFiltersCount > 0 && (
+                  <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
+                    {activeFiltersCount}
+                  </span>
+                )}
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="start"
+                sideOffset={6}
+                className="z-50 w-[min(280px,calc(100vw-24px))] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-3 space-y-2.5 text-[12px]"
+                style={{ boxShadow: 'var(--shadow-float)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--text)]">Filter Technicians</span>
+                  {activeFiltersCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAreaFilter('');
+                        setServiceFilter('');
+                        setPage(1);
+                      }}
+                      className="text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                  <select
+                    value={areaFilter}
+                    onChange={(e) => {
+                      setAreaFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                  >
+                    <option value="">All areas</option>
+                    {(filterOptionsQuery.data?.areas ?? []).map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Service</label>
+                  <select
+                    value={serviceFilter}
+                    onChange={(e) => {
+                      setServiceFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                  >
+                    <option value="">All services</option>
+                    {(filterOptionsQuery.data?.services ?? []).map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
+          {areaFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setAreaFilter('');
+                setPage(1);
+              }}
+              className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+            >
+              <span className="text-[var(--muted)]">Area:</span>
+              <span>{areaFilter}</span>
+              <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+            </button>
+          )}
+          {serviceFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setServiceFilter('');
+                setPage(1);
+              }}
+              className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+            >
+              <span className="text-[var(--muted)]">Service:</span>
+              <span>{serviceFilter}</span>
+              <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <ColumnVisibilityMenu
+            columns={COLUMN_OPTIONS}
+            visibility={columnVisibility}
+            onChange={setColumnVisibility}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={toggleDensity}
+            aria-label={`Switch to ${density === 'normal' ? 'compact' : 'normal'} density`}
+          >
+            <Rows3 size={14} strokeWidth={1.5} className="text-[var(--muted)]" />
+            <span className="hidden sm:inline">
+              {density === 'compact' ? 'Compact' : 'Normal'}
+            </span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Data Grid */}
+      <DataGrid
+        data={rows}
+        columns={columns}
+        density={density}
+        sorting={sorting}
+        onSortingChange={(updater) => {
+          setSorting(updater);
+          setPage(1);
+        }}
+        columnVisibility={columnVisibility}
+        onColumnVisibilityChange={setColumnVisibility}
+        columnOrder={columnOrder}
+        onColumnOrderChange={setColumnOrder}
+        columnSizing={columnSizing}
+        onColumnSizingChange={setColumnSizing}
+        activeRowId={activeRowId}
+        onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
+        onOpenRow={(r) => {
+          setActiveRowId(r.id);
+          setDrawerTech(r);
+        }}
+        onFocusSearch={() => searchInputRef.current?.focus()}
+        loading={techsQuery.isLoading}
+        error={techsQuery.isError ? (techsQuery.error as Error).message : null}
+        onRetry={() => void techsQuery.refetch()}
+        emptyMessage="No technicians match the current filters."
+        renderMobileRow={(tech) => (
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[13px] text-[var(--text)] truncate">
+                {tech.tech_name}
+              </span>
+              <span className="text-[12px] text-[var(--muted)] truncate shrink-0">
+                {tech.service || '—'}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
+              {tech.business_name && <span className="truncate">{tech.business_name}</span>}
+              {tech.phone_number && (
+                <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
+              )}
+              {tech.area && <span className="truncate ml-auto">{tech.area}</span>}
+            </div>
+          </div>
+        )}
+      />
+
+      <PaginationBar
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalCount={totalRows}
+        onPageChange={(nextPage) => setPage(nextPage)}
+      />
+
+      {/* Detail Drawer */}
+      <DetailDrawer
+        open={Boolean(drawerTech)}
+        onClose={() => {
+          setDrawerTech(null);
+          if (searchParams.has('openId')) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('openId');
+            setSearchParams(next, { replace: true });
+          }
+        }}
+        title={drawerTech?.tech_name || 'Technician'}
+        subtitle={drawerTech?.business_name || drawerTech?.service || undefined}
+        headerActions={
+          drawerTech && (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setEditingTech(drawerTech);
+                  setDialogOpen(true);
+                }}
+              >
+                <Pencil size={13} strokeWidth={1.5} />
+                <span>Edit</span>
+              </Button>
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  aria-label="Delete technician"
+                  onClick={() => setDeleteTarget(drawerTech)}
+                >
+                  <Trash2 size={13} strokeWidth={1.5} />
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {drawerTech && (
+          <>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[12.5px] pb-3 border-b border-[var(--hairline)]">
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Business Name</dt>
+                <dd>{drawerTech.business_name || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Service</dt>
+                <dd>{drawerTech.service || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Area</dt>
+                <dd>{drawerTech.area || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Phone Number</dt>
+                <dd className="flex items-center gap-1.5 font-mono-tabular">
+                  <span>{drawerTech.phone_number || '—'}</span>
+                  {drawerTech.phone_number && (
+                    <button
+                      type="button"
+                      aria-label="Copy phone"
+                      onClick={() => void copyText(drawerTech.phone_number, 'Phone number')}
+                      className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <Copy size={13} strokeWidth={1.5} />
+                    </button>
+                  )}
+                </dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[11px] text-[var(--muted)]">Chat Link</dt>
+                <dd className="mt-0.5 flex items-center gap-2">
+                  {drawerTech.chat_link ? (
+                    <>
+                      <a
+                        href={drawerTech.chat_link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline break-all"
+                      >
+                        {drawerTech.chat_link}
+                      </a>
+                      <button
+                        type="button"
+                        aria-label="Copy chat link"
+                        onClick={() => void copyText(drawerTech.chat_link, 'Chat link')}
+                        className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                      >
+                        <Copy size={13} strokeWidth={1.5} />
+                      </button>
+                    </>
+                  ) : (
+                    <span>—</span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-medium text-[var(--muted)]">Remarks</label>
+                {savedIndicatorId === drawerTech.id && (
+                  <span className="font-mono-tabular text-[11px] text-[var(--status-olive)]">
+                    saved
+                  </span>
+                )}
+              </div>
+              <Textarea
+                rows={4}
+                value={drawerRemarks}
+                onChange={(e) => setDrawerRemarks(e.target.value)}
+                onBlur={() => {
+                  if (drawerRemarks !== drawerTech.remarks) {
+                    void handleSaveRemarks(drawerTech, drawerRemarks);
+                  }
+                }}
+                placeholder="Performance notes..."
+              />
+              <div className="text-[11.5px] text-[var(--muted)]">
+                {drawerTech.remarks_updated_at
+                  ? `Last edited by ${drawerTech.remarks_updated_by_name || 'Team Member'} · ${formatDateTime(drawerTech.remarks_updated_at)}`
+                  : 'Not edited yet'}
+              </div>
+            </div>
+          </>
+        )}
+      </DetailDrawer>
+
+      <TechnicianDialog
+        technician={editingTech}
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        onSaved={(saved) => {
+          if (drawerTech?.id === saved.id) setDrawerTech(saved);
+          void queryClient.invalidateQueries({ queryKey: ['technicians_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] });
+        }}
+      />
+
+      {/* Admin Delete Confirm Dialog */}
+      <Dialog.Root
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Content
+            aria-label="Confirm technician deletion"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            style={{ boxShadow: 'var(--shadow-float)' }}
+          >
+            <Dialog.Title className="text-[14px] font-semibold">Delete Technician</Dialog.Title>
+            <Dialog.Description className="mt-2 text-[12.5px] text-[var(--muted)]">
+              Remove <strong className="text-[var(--text)]">{deleteTarget?.tech_name}</strong> from
+              the directory? This action cannot be undone.
+            </Dialog.Description>
+            <div className="mt-4 flex justify-end gap-2">
+              <Dialog.Close asChild>
+                <Button type="button" variant="secondary">
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleting}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deleting ? 'Deleting...' : 'Delete'}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </div>
+  );
+}

@@ -1,0 +1,866 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
+import {
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Rows3,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { formatDateTime } from '../lib/format';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { useGridPreferences } from '../hooks/useGridPreferences';
+import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
+import { DetailDrawer } from '../components/grid/DetailDrawer';
+import { PaginationBar } from '../components/grid/PaginationBar';
+import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
+import { Button, Input, Textarea } from '../components/ui/Primitives';
+import { StatusDot } from '../components/ui/StatusDot';
+import { NewLeadDialog } from '../components/leads/NewLeadDialog';
+import {
+  LEAD_STATUSES,
+  type InitialLead,
+  type LeadStatus,
+  type LeadStatusHistory,
+} from '../types/database';
+
+const PAGE_SIZE = 200;
+
+type StatusFilter = 'All' | LeadStatus;
+const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
+
+const COLUMN_OPTIONS = [
+  { id: 'cust_name', label: 'Cust Name' },
+  { id: 'phone_number', label: 'Phone Number' },
+  { id: 'area', label: 'Area' },
+  { id: 'service', label: 'Service' },
+  { id: 'lead_status', label: 'Lead Status' },
+  { id: 'first_message', label: 'First Message' },
+];
+
+export function InitialLeadsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { isAdmin } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'created_at', desc: true }]);
+
+  const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
+  const [drawerLead, setDrawerLead] = useState<InitialLead | null>(null);
+  const [newLeadOpen, setNewLeadOpen] = useState(() => searchParams.get('action') === 'new');
+
+  // Drawer editable fields
+  const [editFirstMsg, setEditFirstMsg] = useState('');
+  const [editArea, setEditArea] = useState('');
+  const [editService, setEditService] = useState('');
+  const [savingDrawer, setSavingDrawer] = useState(false);
+
+  // Inline first_message popover state
+  const [inlineMsgLeadId, setInlineMsgLeadId] = useState<number | null>(null);
+  const [inlineMsgDraft, setInlineMsgDraft] = useState('');
+
+  const {
+    density,
+    toggleDensity,
+    columnVisibility,
+    setColumnVisibility,
+    columnOrder,
+    setColumnOrder,
+    columnSizing,
+    setColumnSizing,
+  } = useGridPreferences(
+    'initial_leads',
+    COLUMN_OPTIONS.map((c) => c.id),
+  );
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new') {
+      setNewLeadOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 240);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  useEffect(() => {
+    if (drawerLead) {
+      setEditFirstMsg(drawerLead.first_message || '');
+      setEditArea(drawerLead.area || '');
+      setEditService(drawerLead.service || '');
+    }
+  }, [drawerLead]);
+
+  const countsQuery = useQuery<Record<StatusFilter, number>>({
+    queryKey: ['initial_leads_status_counts'],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_initial_lead_status_counts');
+      if (error) throw error;
+      return data as Record<StatusFilter, number>;
+    },
+  });
+
+  const leadsQuery = useQuery<{ rows: InitialLead[]; total: number }>({
+    queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting],
+    queryFn: async () => {
+      let query = supabase.from('initial_leads').select('*', { count: 'exact' });
+
+      if (statusFilter !== 'All') {
+        query = query.eq('lead_status', statusFilter);
+      }
+
+      if (debouncedSearch) {
+        const escaped = debouncedSearch.replace(/[,()]/g, '');
+        query = query.or(
+          `cust_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%,area.ilike.%${escaped}%,service.ilike.%${escaped}%,first_message.ilike.%${escaped}%`,
+        );
+      }
+
+      const sortCol = sorting[0]?.id || 'created_at';
+      const sortAsc = sorting[0] ? !sorting[0].desc : false;
+      query = query.order(sortCol, { ascending: sortAsc }).order('id', { ascending: sortAsc });
+
+      const from = (page - 1) * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+      query = query.range(from, to);
+
+      const { data, count, error } = await query;
+      if (error) throw error;
+      return { rows: (data ?? []) as InitialLead[], total: count ?? 0 };
+    },
+  });
+
+  const openIdParam = searchParams.get('openId');
+  useEffect(() => {
+    if (!openIdParam) return;
+    const idNum = Number(openIdParam);
+    if (!Number.isInteger(idNum)) return;
+    const existing = leadsQuery.data?.rows.find((r) => r.id === idNum);
+    if (existing) {
+      setDrawerLead(existing);
+      setActiveRowId(existing.id);
+      return;
+    }
+    supabase
+      .from('initial_leads')
+      .select('*')
+      .eq('id', idNum)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setDrawerLead(data as InitialLead);
+          setActiveRowId(data.id);
+        }
+      });
+  }, [openIdParam, leadsQuery.data?.rows]);
+
+  const historyQuery = useQuery<LeadStatusHistory[]>({
+    queryKey: ['lead_status_history', drawerLead?.id],
+    enabled: Boolean(drawerLead?.id),
+    queryFn: async () => {
+      if (!drawerLead) return [];
+      const { data, error } = await supabase
+        .from('lead_status_history')
+        .select('*')
+        .eq('lead_id', drawerLead.id)
+        .order('changed_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as LeadStatusHistory[];
+    },
+  });
+
+  useEffect(() => {
+    const channel = supabase
+      .channel('initial-leads-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'initial_leads' },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
+          void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [queryClient]);
+
+  const copyText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`${label} copied`);
+      } catch {
+        toast('Copy failed', 'error');
+      }
+    },
+    [toast],
+  );
+
+  // Optimistic inline status update
+  const handleStatusChange = useCallback(
+    async (lead: InitialLead, nextStatus: LeadStatus) => {
+      if (lead.lead_status === nextStatus) return;
+
+      const prevCounts = queryClient.getQueryData<Record<StatusFilter, number>>([
+        'initial_leads_status_counts',
+      ]);
+      const prevLists = queryClient.getQueriesData<{ rows: InitialLead[]; total: number }>({
+        queryKey: ['initial_leads_list'],
+      });
+
+      // Optimistic counts update
+      if (prevCounts) {
+        queryClient.setQueryData<Record<StatusFilter, number>>(['initial_leads_status_counts'], {
+          ...prevCounts,
+          [lead.lead_status]: Math.max(0, (prevCounts[lead.lead_status] ?? 1) - 1),
+          [nextStatus]: (prevCounts[nextStatus] ?? 0) + 1,
+        });
+      }
+
+      // Optimistic list update
+      queryClient.setQueriesData<{ rows: InitialLead[]; total: number }>(
+        { queryKey: ['initial_leads_list'] },
+        (old) => {
+          if (!old) return old;
+          const updated = old.rows
+            .map((r) => (r.id === lead.id ? { ...r, lead_status: nextStatus } : r))
+            .filter((r) => statusFilter === 'All' || r.lead_status === statusFilter);
+          return { ...old, rows: updated };
+        },
+      );
+
+      if (drawerLead?.id === lead.id) {
+        setDrawerLead({ ...drawerLead, lead_status: nextStatus });
+      }
+
+      const { error } = await supabase
+        .from('initial_leads')
+        .update({ lead_status: nextStatus })
+        .eq('id', lead.id);
+
+      if (error) {
+        if (prevCounts) queryClient.setQueryData(['initial_leads_status_counts'], prevCounts);
+        prevLists.forEach(([key, val]) => queryClient.setQueryData(key, val));
+        toast(error.message, 'error');
+        return;
+      }
+
+      toast(`Status updated to ${nextStatus}`);
+      void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
+      void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+      void queryClient.invalidateQueries({ queryKey: ['lead_status_history', lead.id] });
+    },
+    [drawerLead, queryClient, statusFilter, toast],
+  );
+
+  const handleSaveFirstMessage = useCallback(
+    async (lead: InitialLead, nextMessage: string) => {
+      const trimmed = nextMessage.trim();
+      queryClient.setQueriesData<{ rows: InitialLead[]; total: number }>(
+        { queryKey: ['initial_leads_list'] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                rows: old.rows.map((r) =>
+                  r.id === lead.id ? { ...r, first_message: trimmed } : r,
+                ),
+              }
+            : old,
+      );
+      if (drawerLead?.id === lead.id) {
+        setDrawerLead({ ...drawerLead, first_message: trimmed });
+      }
+
+      const { error } = await supabase
+        .from('initial_leads')
+        .update({ first_message: trimmed })
+        .eq('id', lead.id);
+
+      if (error) {
+        toast(error.message, 'error');
+        void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+        return;
+      }
+
+      setInlineMsgLeadId(null);
+      toast('First message saved');
+    },
+    [drawerLead, queryClient, toast],
+  );
+
+  const handleSaveDrawerFields = async () => {
+    if (!drawerLead) return;
+    setSavingDrawer(true);
+    const { error } = await supabase
+      .from('initial_leads')
+      .update({
+        area: editArea.trim(),
+        service: editService.trim(),
+        first_message: editFirstMsg.trim(),
+      })
+      .eq('id', drawerLead.id);
+    setSavingDrawer(false);
+
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    setDrawerLead({
+      ...drawerLead,
+      area: editArea.trim(),
+      service: editService.trim(),
+      first_message: editFirstMsg.trim(),
+    });
+    toast('Lead updated');
+    void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+  };
+
+  const handleDeleteLead = async (lead: InitialLead) => {
+    const { error } = await supabase.from('initial_leads').delete().eq('id', lead.id);
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+    setDrawerLead(null);
+    toast('Lead deleted');
+    void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
+    void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+  };
+
+  const columns = useMemo<ColumnDef<InitialLead, unknown>[]>(
+    () => [
+      {
+        id: 'cust_name',
+        accessorKey: 'cust_name',
+        header: 'Cust Name',
+        size: 165,
+        cell: ({ row }) => (
+          <span className="font-medium text-[var(--text)] block truncate">
+            {row.original.cust_name}
+          </span>
+        ),
+      },
+      {
+        id: 'phone_number',
+        accessorKey: 'phone_number',
+        header: 'Phone Number',
+        size: 165,
+        cell: ({ row }) => (
+          <div
+            className="flex items-center justify-between gap-1 min-w-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="font-mono-tabular text-[12px] text-[var(--text)] truncate">
+              {row.original.phone_number}
+            </span>
+            <button
+              type="button"
+              aria-label="Copy phone number"
+              onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+            >
+              <Copy size={13} strokeWidth={1.5} />
+            </button>
+          </div>
+        ),
+      },
+      {
+        id: 'area',
+        accessorKey: 'area',
+        header: 'Area',
+        size: 150,
+        cell: ({ row }) => <TruncatedCell text={row.original.area} />,
+      },
+      {
+        id: 'service',
+        accessorKey: 'service',
+        header: 'Service',
+        size: 155,
+        cell: ({ row }) => <TruncatedCell text={row.original.service} />,
+      },
+      {
+        id: 'lead_status',
+        accessorKey: 'lead_status',
+        header: 'Lead Status',
+        size: 170,
+        cell: ({ row }) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Change status for ${row.original.cust_name}`}
+                  className="inline-flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-0.5 -ml-1.5 hover:bg-[var(--surface-hover)] cursor-pointer max-w-full"
+                >
+                  <StatusDot status={row.original.lead_status} />
+                  <ChevronDown size={12} strokeWidth={1.5} className="text-[var(--muted)] shrink-0" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="start"
+                  sideOffset={4}
+                  className="z-50 min-w-[180px] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-1 text-[12.5px]"
+                  style={{ boxShadow: 'var(--shadow-float)' }}
+                >
+                  {LEAD_STATUSES.map((st) => (
+                    <DropdownMenu.Item
+                      key={st}
+                      onSelect={() => void handleStatusChange(row.original, st)}
+                      className="flex items-center justify-between rounded-[4px] px-2.5 py-1.5 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)]"
+                    >
+                      <StatusDot status={st} />
+                    </DropdownMenu.Item>
+                  ))}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          </div>
+        ),
+      },
+      {
+        id: 'first_message',
+        accessorKey: 'first_message',
+        header: 'First Message',
+        size: 360,
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div
+            className="flex items-center justify-between gap-1.5 min-w-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0 flex-1">
+              <TruncatedCell text={row.original.first_message} />
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <Popover.Root
+                open={inlineMsgLeadId === row.original.id}
+                onOpenChange={(open) => {
+                  if (open) {
+                    setInlineMsgLeadId(row.original.id);
+                    setInlineMsgDraft(row.original.first_message || '');
+                  } else {
+                    setInlineMsgLeadId(null);
+                  }
+                }}
+              >
+                <Popover.Trigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Edit first message"
+                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                  >
+                    <Pencil size={13} strokeWidth={1.5} />
+                  </button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="end"
+                    sideOffset={4}
+                    className="z-50 w-80 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-2.5 space-y-2"
+                    style={{ boxShadow: 'var(--shadow-float)' }}
+                  >
+                    <div className="text-[11.5px] font-medium text-[var(--muted)]">
+                      Edit First Message
+                    </div>
+                    <Textarea
+                      rows={4}
+                      autoFocus
+                      value={inlineMsgDraft}
+                      onChange={(e) => setInlineMsgDraft(e.target.value)}
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setInlineMsgLeadId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => void handleSaveFirstMessage(row.original, inlineMsgDraft)}
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+
+              {row.original.first_message && (
+                <button
+                  type="button"
+                  aria-label="Copy first message"
+                  onClick={() => void copyText(row.original.first_message, 'First message')}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                >
+                  <Copy size={13} strokeWidth={1.5} />
+                </button>
+              )}
+            </div>
+          </div>
+        ),
+      },
+    ],
+    [copyText, handleSaveFirstMessage, handleStatusChange, inlineMsgLeadId, inlineMsgDraft],
+  );
+
+  const counts = countsQuery.data;
+  const rows = leadsQuery.data?.rows ?? [];
+  const totalRows = leadsQuery.data?.total ?? 0;
+
+  return (
+    <div className="flex flex-1 flex-col min-h-0">
+      {/* Page Header */}
+      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+            Initial Leads
+          </h1>
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {counts
+              ? `${(counts.All ?? 0).toLocaleString()} leads · ${(counts['New to Contact'] ?? 0).toLocaleString()} new to contact · ${(counts.Interested ?? 0).toLocaleString()} interested`
+              : 'Loading counts...'}
+          </span>
+        </div>
+
+        <Button size="sm" variant="primary" onClick={() => setNewLeadOpen(true)}>
+          <Plus size={14} strokeWidth={1.5} />
+          <span>Add Lead</span>
+        </Button>
+      </div>
+
+      {/* Status Filter Row */}
+      <div className="px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Lead status filters" className="flex items-center gap-4 min-w-max">
+          {STATUS_TABS.map((tab) => {
+            const isActive = statusFilter === tab;
+            const count = counts?.[tab];
+            return (
+              <button
+                key={tab}
+                role="tab"
+                type="button"
+                aria-selected={isActive}
+                onClick={() => {
+                  setStatusFilter(tab);
+                  setPage(1);
+                }}
+                className={`relative flex items-center gap-1.5 py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <span>{tab}</span>
+                <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                  {count !== undefined ? count.toLocaleString() : '—'}
+                </span>
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Toolbar */}
+      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+        <div className="relative w-full sm:w-72">
+          <Search
+            size={14}
+            strokeWidth={1.5}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+          />
+          <input
+            ref={searchInputRef}
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search name, phone, area, service (/)"
+            aria-label="Search initial leads"
+            className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <ColumnVisibilityMenu
+            columns={COLUMN_OPTIONS}
+            visibility={columnVisibility}
+            onChange={setColumnVisibility}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={toggleDensity}
+            aria-label={`Switch to ${density === 'normal' ? 'compact' : 'normal'} density`}
+          >
+            <Rows3 size={14} strokeWidth={1.5} className="text-[var(--muted)]" />
+            <span className="hidden sm:inline">
+              {density === 'compact' ? 'Compact' : 'Normal'}
+            </span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Data Grid */}
+      <DataGrid
+        data={rows}
+        columns={columns}
+        density={density}
+        sorting={sorting}
+        onSortingChange={(updater) => {
+          setSorting(updater);
+          setPage(1);
+        }}
+        columnVisibility={columnVisibility}
+        onColumnVisibilityChange={setColumnVisibility}
+        columnOrder={columnOrder}
+        onColumnOrderChange={setColumnOrder}
+        columnSizing={columnSizing}
+        onColumnSizingChange={setColumnSizing}
+        activeRowId={activeRowId}
+        onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
+        onOpenRow={(r) => {
+          setActiveRowId(r.id);
+          setDrawerLead(r);
+        }}
+        onFocusSearch={() => searchInputRef.current?.focus()}
+        loading={leadsQuery.isLoading}
+        error={leadsQuery.isError ? (leadsQuery.error as Error).message : null}
+        onRetry={() => void leadsQuery.refetch()}
+        emptyMessage="No initial leads match the current status and search."
+        renderMobileRow={(lead) => (
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[13px] text-[var(--text)] truncate">
+                {lead.cust_name}
+              </span>
+              <StatusDot status={lead.lead_status} />
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
+              <span className="font-mono-tabular shrink-0">{lead.phone_number}</span>
+              {lead.area && <span className="truncate">· {lead.area}</span>}
+              {lead.service && <span className="truncate">· {lead.service}</span>}
+            </div>
+          </div>
+        )}
+      />
+
+      <PaginationBar
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalCount={totalRows}
+        onPageChange={(nextPage) => setPage(nextPage)}
+      />
+
+      {/* Detail Drawer */}
+      <DetailDrawer
+        open={Boolean(drawerLead)}
+        onClose={() => {
+          setDrawerLead(null);
+          if (searchParams.has('openId')) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('openId');
+            setSearchParams(next, { replace: true });
+          }
+        }}
+        title={drawerLead?.cust_name || 'Lead Details'}
+        subtitle={
+          drawerLead ? `${drawerLead.phone_number} · Created ${formatDateTime(drawerLead.created_at)}` : undefined
+        }
+        headerActions={
+          drawerLead &&
+          isAdmin && (
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => void handleDeleteLead(drawerLead)}
+              aria-label="Delete lead"
+            >
+              <Trash2 size={13} strokeWidth={1.5} />
+            </Button>
+          )
+        }
+      >
+        {drawerLead && (
+          <>
+            <div className="space-y-3 pb-3 border-b border-[var(--hairline)]">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-[var(--muted)]">Phone Number</div>
+                  <div className="mt-0.5 flex items-center gap-2 font-mono-tabular text-[13px]">
+                    <span>{drawerLead.phone_number}</span>
+                    <button
+                      type="button"
+                      aria-label="Copy phone"
+                      onClick={() => void copyText(drawerLead.phone_number, 'Phone number')}
+                      className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <Copy size={13} strokeWidth={1.5} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="min-w-[165px]">
+                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Lead Status</label>
+                  <select
+                    value={drawerLead.lead_status}
+                    onChange={(e) =>
+                      void handleStatusChange(drawerLead, e.target.value as LeadStatus)
+                    }
+                    className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                  >
+                    {LEAD_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {drawerLead.raw_post_id && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/raw-posts?openId=${drawerLead.raw_post_id}`)}
+                    className="inline-flex items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    <span>View source Raw Post #{drawerLead.raw_post_id}</span>
+                    <ExternalLink size={12} strokeWidth={1.5} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Editable Fields */}
+            <div className="space-y-3 pb-3 border-b border-[var(--hairline)]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                  <Input value={editArea} onChange={(e) => setEditArea(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Service</label>
+                  <Input value={editService} onChange={(e) => setEditService(e.target.value)} />
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-[11px] text-[var(--muted)]">First Message</label>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(editFirstMsg, 'First message')}
+                    className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <Copy size={12} strokeWidth={1.5} />
+                    <span>Copy</span>
+                  </button>
+                </div>
+                <Textarea
+                  rows={4}
+                  value={editFirstMsg}
+                  onChange={(e) => setEditFirstMsg(e.target.value)}
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={savingDrawer}
+                  onClick={() => void handleSaveDrawerFields()}
+                >
+                  {savingDrawer ? 'Saving...' : 'Save changes'}
+                </Button>
+              </div>
+            </div>
+
+            {/* Audit Trail */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-medium text-[var(--muted)]">Status Audit Trail</div>
+              {historyQuery.isLoading ? (
+                <div className="text-[12px] text-[var(--muted)]">Loading history...</div>
+              ) : (historyQuery.data ?? []).length === 0 ? (
+                <div className="text-[12px] text-[var(--muted)]">No status changes recorded.</div>
+              ) : (
+                <ul className="space-y-2 text-[12px]">
+                  {(historyQuery.data ?? []).map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex flex-col gap-0.5 border-b border-[var(--hairline)] pb-2 last:border-b-0"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-[var(--text)]">
+                          {entry.changed_by_name}
+                        </span>
+                        <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                          {formatDateTime(entry.changed_at)}
+                        </span>
+                      </div>
+                      <div className="text-[var(--muted)]">
+                        {entry.from_status ? (
+                          <span>
+                            {entry.from_status} → <strong className="text-[var(--text)]">{entry.to_status}</strong>
+                          </span>
+                        ) : (
+                          <span>
+                            Created as <strong className="text-[var(--text)]">{entry.to_status}</strong>
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+      </DetailDrawer>
+
+      <NewLeadDialog
+        open={newLeadOpen}
+        onOpenChange={setNewLeadOpen}
+        onCreated={() => {
+          void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
+          void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+        }}
+      />
+    </div>
+  );
+}

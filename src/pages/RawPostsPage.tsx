@@ -1,0 +1,1184 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import * as Popover from '@radix-ui/react-popover';
+import {
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Filter,
+  Rows3,
+  Search,
+  Sparkles,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { formatDateTime, formatShortUrl, getViewerTimeZone } from '../lib/format';
+import { useToast } from '../contexts/ToastContext';
+import { useGridPreferences } from '../hooks/useGridPreferences';
+import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
+import { DetailDrawer } from '../components/grid/DetailDrawer';
+import { PaginationBar } from '../components/grid/PaginationBar';
+import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
+import { Button } from '../components/ui/Primitives';
+import { StatusDot } from '../components/ui/StatusDot';
+import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
+import {
+  RAW_POST_SECTIONS,
+  RAW_POST_STATUSES,
+  type InitialLead,
+  type RawPost,
+  type RawPostSection,
+  type RawPostStatus,
+  type RawPostSummary,
+} from '../types/database';
+
+const PAGE_SIZE = 200;
+
+const COLUMN_OPTIONS = [
+  { id: 'name', label: 'Name' },
+  { id: 'area', label: 'Area' },
+  { id: 'post_text', label: 'Post Text' },
+  { id: 'post_link', label: 'Post Link' },
+  { id: 'status', label: 'Status' },
+  { id: 'posted_at', label: 'Posted D&T' },
+  { id: 'captured_at', label: 'Captured D&T' },
+  { id: 'included_keyword', label: 'Included Keyword' },
+  { id: 'account', label: 'Account' },
+  { id: 'account_area', label: 'Account Area' },
+];
+
+interface KeysetCursor {
+  captured_at: string;
+  id: number;
+}
+
+export function RawPostsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const initialSectionParam = searchParams.get('section');
+  const activeSection: RawPostSection = RAW_POST_SECTIONS.includes(
+    initialSectionParam as RawPostSection,
+  )
+    ? (initialSectionParam as RawPostSection)
+    : 'All Posts';
+
+  const setActiveSection = (sec: RawPostSection) => {
+    const next = new URLSearchParams(searchParams);
+    if (sec === 'All Posts') next.delete('section');
+    else next.set('section', sec);
+    next.delete('openId');
+    setSearchParams(next, { replace: true });
+    setPage(1);
+    setCursorStack({});
+    setSelectedIds(new Set());
+  };
+
+  // Search & filters
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [areaFilter, setAreaFilter] = useState<string>('');
+  const [keywordFilter, setKeywordFilter] = useState<string>('');
+  const [accountFilter, setAccountFilter] = useState<string>('');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+
+  // Pagination & Sorting
+  const [page, setPage] = useState(1);
+  const [cursorStack, setCursorStack] = useState<Record<number, KeysetCursor>>({});
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'captured_at', desc: true }]);
+
+  // Selection, Drawer & Modals
+  const [selectedIds, setSelectedIds] = useState<Set<number | string>>(new Set());
+  const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
+  const [drawerPost, setDrawerPost] = useState<RawPost | null>(null);
+  const [convertPost, setConvertPost] = useState<RawPost | null>(null);
+  const [classifying, setClassifying] = useState(false);
+
+  const {
+    density,
+    toggleDensity,
+    columnVisibility,
+    setColumnVisibility,
+    columnOrder,
+    setColumnOrder,
+    columnSizing,
+    setColumnSizing,
+  } = useGridPreferences(
+    'raw_posts',
+    COLUMN_OPTIONS.map((c) => c.id),
+  );
+
+  // Debounce search
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+      setCursorStack({});
+    }, 240);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
+
+  // Reset pagination when filters/sort change
+  const resetPage = useCallback(() => {
+    setPage(1);
+    setCursorStack({});
+  }, []);
+
+  // Summary counts RPC
+  const tz = useMemo(() => getViewerTimeZone(), []);
+  const summaryQuery = useQuery<RawPostSummary>({
+    queryKey: ['raw_posts_summary', tz],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_raw_post_summary', { p_tz: tz });
+      if (error) throw error;
+      return data as RawPostSummary;
+    },
+  });
+
+  // Filter options RPC
+  const filterOptionsQuery = useQuery<{
+    areas: string[];
+    keywords: string[];
+    accounts: string[];
+  }>({
+    queryKey: ['raw_posts_filter_options'],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_raw_post_filter_options');
+      if (error) throw error;
+      return (data ?? { areas: [], keywords: [], accounts: [] }) as {
+        areas: string[];
+        keywords: string[];
+        accounts: string[];
+      };
+    },
+  });
+
+  const isDefaultSort =
+    sorting.length === 1 && sorting[0].id === 'captured_at' && sorting[0].desc === true;
+
+  // Main paginated query
+  const postsQuery = useQuery<{ rows: RawPost[]; total: number }>({
+    queryKey: [
+      'raw_posts_list',
+      activeSection,
+      debouncedSearch,
+      statusFilter,
+      areaFilter,
+      keywordFilter,
+      accountFilter,
+      dateFrom,
+      dateTo,
+      page,
+      sorting,
+    ],
+    queryFn: async () => {
+      let query = supabase.from('raw_posts').select('*', { count: 'exact' });
+
+      if (activeSection !== 'All Posts') {
+        query = query.eq('section', activeSection);
+      }
+      if (statusFilter) {
+        query = query.eq('status', statusFilter);
+      }
+      if (areaFilter) {
+        query = query.eq('area', areaFilter);
+      }
+      if (keywordFilter) {
+        query = query.eq('included_keyword', keywordFilter);
+      }
+      if (accountFilter) {
+        query = query.eq('account', accountFilter);
+      }
+      if (dateFrom) {
+        query = query.gte('captured_at', new Date(`${dateFrom}T00:00:00`).toISOString());
+      }
+      if (dateTo) {
+        query = query.lte('captured_at', new Date(`${dateTo}T23:59:59.999`).toISOString());
+      }
+      if (debouncedSearch) {
+        const escaped = debouncedSearch.replace(/[,()]/g, '');
+        query = query.or(
+          `post_text.ilike.%${escaped}%,name.ilike.%${escaped}%,account.ilike.%${escaped}%`,
+        );
+      }
+
+      const sortCol = sorting[0]?.id || 'captured_at';
+      const sortAsc = sorting[0] ? !sorting[0].desc : false;
+      query = query.order(sortCol, { ascending: sortAsc }).order('id', { ascending: sortAsc });
+
+      // Keyset cursor pagination on default sort when navigating sequentially
+      const cursorForPage = isDefaultSort && page > 1 ? cursorStack[page] : undefined;
+      if (cursorForPage) {
+        query = query
+          .or(
+            `captured_at.lt.${cursorForPage.captured_at},and(captured_at.eq.${cursorForPage.captured_at},id.lt.${cursorForPage.id})`,
+          )
+          .limit(PAGE_SIZE);
+      } else {
+        const from = (page - 1) * PAGE_SIZE;
+        const to = from + PAGE_SIZE - 1;
+        query = query.range(from, to);
+      }
+
+      const { data, count, error } = await query;
+      if (error) throw error;
+      const rows = (data ?? []) as RawPost[];
+
+      if (isDefaultSort && rows.length === PAGE_SIZE) {
+        const last = rows[rows.length - 1];
+        setCursorStack((prev) => ({
+          ...prev,
+          [page + 1]: { captured_at: last.captured_at, id: last.id },
+        }));
+      }
+
+      return { rows, total: count ?? 0 };
+    },
+  });
+
+  // Open specific post if ?openId= is passed (e.g. from Command Palette)
+  const openIdParam = searchParams.get('openId');
+  useEffect(() => {
+    if (!openIdParam) return;
+    const idNum = Number(openIdParam);
+    if (!Number.isInteger(idNum)) return;
+    const existing = postsQuery.data?.rows.find((r) => r.id === idNum);
+    if (existing) {
+      setDrawerPost(existing);
+      setActiveRowId(existing.id);
+      return;
+    }
+    supabase
+      .from('raw_posts')
+      .select('*')
+      .eq('id', idNum)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) {
+          setDrawerPost(data as RawPost);
+          setActiveRowId(data.id);
+        }
+      });
+  }, [openIdParam, postsQuery.data?.rows]);
+
+  // Linked Initial Leads for the currently open drawer post
+  const linkedLeadsQuery = useQuery<InitialLead[]>({
+    queryKey: ['raw_post_linked_leads', drawerPost?.id],
+    enabled: Boolean(drawerPost?.id),
+    queryFn: async () => {
+      if (!drawerPost) return [];
+      const { data, error } = await supabase
+        .from('initial_leads')
+        .select('*')
+        .eq('raw_post_id', drawerPost.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as InitialLead[];
+    },
+  });
+
+  // Realtime subscription
+  useEffect(() => {
+    const channel = supabase
+      .channel('raw-posts-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'raw_posts' },
+        () => {
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [queryClient]);
+
+  const copyText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(`${label} copied`);
+      } catch {
+        toast('Copy failed', 'error');
+      }
+    },
+    [toast],
+  );
+
+  // Optimistic section move
+  const handleMoveToSection = async (ids: number[], targetSection: RawPostSection) => {
+    const prevList = queryClient.getQueriesData<{ rows: RawPost[]; total: number }>({
+      queryKey: ['raw_posts_list'],
+    });
+
+    queryClient.setQueriesData<{ rows: RawPost[]; total: number }>(
+      { queryKey: ['raw_posts_list'] },
+      (old) => {
+        if (!old) return old;
+        const idSet = new Set(ids);
+        const updatedRows = old.rows
+          .map((r) => (idSet.has(r.id) ? { ...r, section: targetSection } : r))
+          .filter((r) => activeSection === 'All Posts' || r.section === activeSection);
+        return { ...old, rows: updatedRows };
+      },
+    );
+
+    if (drawerPost && ids.includes(drawerPost.id)) {
+      setDrawerPost({ ...drawerPost, section: targetSection });
+    }
+
+    const { error } = await supabase
+      .from('raw_posts')
+      .update({ section: targetSection })
+      .in('id', ids);
+
+    if (error) {
+      prevList.forEach(([key, val]) => queryClient.setQueryData(key, val));
+      toast(error.message, 'error');
+      return;
+    }
+
+    setSelectedIds(new Set());
+    toast(`Moved ${ids.length} ${ids.length === 1 ? 'post' : 'posts'} to ${targetSection}`);
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+  };
+
+  // Optimistic status update
+  const handleStatusChange = async (post: RawPost, nextStatus: RawPostStatus) => {
+    if (drawerPost?.id === post.id) {
+      setDrawerPost({ ...drawerPost, status: nextStatus });
+    }
+    const { error } = await supabase
+      .from('raw_posts')
+      .update({ status: nextStatus })
+      .eq('id', post.id);
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+    toast(`Status set to ${nextStatus}`);
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+  };
+
+  // AI classification
+  const handleRunAiClassification = async () => {
+    const ids = Array.from(selectedIds).map(Number);
+    if (ids.length === 0) return;
+    if (ids.length > 50) {
+      toast('Select at most 50 posts per AI classification run', 'error');
+      return;
+    }
+
+    setClassifying(true);
+    const { data, error } = await supabase.functions.invoke('classify-raw-posts', {
+      body: { postIds: ids },
+    });
+    setClassifying(false);
+
+    if (error) {
+      toast(error.message || 'AI classification failed', 'error');
+      return;
+    }
+
+    const res = data as {
+      analyzed?: number;
+      yes?: number;
+      no?: number;
+      skipped?: number;
+      alreadyClaimed?: number;
+      failedBatches?: number;
+      message?: string;
+      error?: string;
+    };
+
+    if (res.error && !res.analyzed) {
+      toast(res.error, 'error');
+    } else if (res.analyzed === 0 && res.message) {
+      toast(res.message);
+    } else {
+      const parts = [`Analyzed ${res.analyzed ?? 0}`, `${res.yes ?? 0} yes`, `${res.no ?? 0} no`];
+      if (res.skipped) parts.push(`${res.skipped} skipped`);
+      if (res.alreadyClaimed) parts.push(`${res.alreadyClaimed} claimed`);
+      if (res.failedBatches) parts.push(`${res.failedBatches} batch failed`);
+      toast(parts.join(' · '), res.failedBatches ? 'error' : 'default');
+    }
+
+    setSelectedIds(new Set());
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+  };
+
+  const columns = useMemo<ColumnDef<RawPost, unknown>[]>(
+    () => [
+      {
+        id: 'name',
+        accessorKey: 'name',
+        header: 'Name',
+        size: 145,
+        cell: ({ row }) => (
+          <span className="font-medium text-[var(--text)] block truncate">
+            {row.original.name || '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'area',
+        accessorKey: 'area',
+        header: 'Area',
+        size: 135,
+        cell: ({ row }) => <TruncatedCell text={row.original.area} />,
+      },
+      {
+        id: 'post_text',
+        accessorKey: 'post_text',
+        header: 'Post Text',
+        size: 320,
+        enableSorting: false,
+        cell: ({ row }) => <TruncatedCell text={row.original.post_text} />,
+      },
+      {
+        id: 'post_link',
+        accessorKey: 'post_link',
+        header: 'Post Link',
+        size: 195,
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div
+            className="flex items-center justify-between gap-1 min-w-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <a
+              href={row.original.post_link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline truncate"
+              title={row.original.post_link}
+            >
+              {formatShortUrl(row.original.post_link)}
+            </a>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                aria-label="Copy post link"
+                onClick={() => void copyText(row.original.post_link, 'Post link')}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+              >
+                <Copy size={13} strokeWidth={1.5} />
+              </button>
+              <a
+                href={row.original.post_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Open post link"
+                className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]"
+              >
+                <ExternalLink size={13} strokeWidth={1.5} />
+              </a>
+            </div>
+          </div>
+        ),
+      },
+      {
+        id: 'status',
+        accessorKey: 'status',
+        header: 'Status',
+        size: 118,
+        cell: ({ row }) => <StatusDot status={row.original.status} />,
+      },
+      {
+        id: 'posted_at',
+        accessorKey: 'posted_at',
+        header: 'Posted D&T',
+        size: 150,
+        cell: ({ row }) => (
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {formatDateTime(row.original.posted_at)}
+          </span>
+        ),
+      },
+      {
+        id: 'captured_at',
+        accessorKey: 'captured_at',
+        header: 'Captured D&T',
+        size: 150,
+        cell: ({ row }) => (
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {formatDateTime(row.original.captured_at)}
+          </span>
+        ),
+      },
+      {
+        id: 'included_keyword',
+        accessorKey: 'included_keyword',
+        header: 'Included Keyword',
+        size: 135,
+        cell: ({ row }) => <TruncatedCell text={row.original.included_keyword} mono />,
+      },
+      {
+        id: 'account',
+        accessorKey: 'account',
+        header: 'Account',
+        size: 130,
+        cell: ({ row }) => <TruncatedCell text={row.original.account} />,
+      },
+      {
+        id: 'account_area',
+        accessorKey: 'account_area',
+        header: 'Account Area',
+        size: 125,
+        cell: ({ row }) => <TruncatedCell text={row.original.account_area} />,
+      },
+    ],
+    [copyText],
+  );
+
+  const selectedArray = useMemo(() => Array.from(selectedIds).map(Number), [selectedIds]);
+  const selectedRows = useMemo(
+    () => (postsQuery.data?.rows ?? []).filter((r) => selectedIds.has(r.id)),
+    [postsQuery.data?.rows, selectedIds],
+  );
+
+  const activeFiltersCount = [
+    statusFilter,
+    areaFilter,
+    keywordFilter,
+    accountFilter,
+    dateFrom,
+    dateTo,
+  ].filter(Boolean).length;
+
+  const summary = summaryQuery.data;
+  const rows = postsQuery.data?.rows ?? [];
+  const totalRows = postsQuery.data?.total ?? 0;
+
+  return (
+    <div className="flex flex-1 flex-col min-h-0">
+      {/* Page Header */}
+      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+            Raw Posts
+          </h1>
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {summary
+              ? `${summary.total.toLocaleString()} posts · ${summary.captured_today.toLocaleString()} captured today`
+              : 'Loading counts...'}
+          </span>
+        </div>
+      </div>
+
+      {/* Section Tabs */}
+      <div className="px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-4 min-w-max">
+          {RAW_POST_SECTIONS.map((sec) => {
+            const isActive = activeSection === sec;
+            const count = summary?.sections?.[sec];
+            return (
+              <button
+                key={sec}
+                role="tab"
+                type="button"
+                aria-selected={isActive}
+                onClick={() => setActiveSection(sec)}
+                className={`relative flex items-center gap-1.5 py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <span>{sec}</span>
+                <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                  {count !== undefined ? count.toLocaleString() : '—'}
+                </span>
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Toolbar OR Bulk Action Bar */}
+      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+        {selectedArray.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-tabular text-[12px] font-medium text-[var(--text)]">
+                {selectedArray.length} selected
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                Clear
+              </Button>
+
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <Button size="sm" variant="secondary">
+                    <span>Move to…</span>
+                    <ChevronDown size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                  </Button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="start"
+                    sideOffset={4}
+                    className="z-50 min-w-[170px] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-1 text-[12.5px]"
+                    style={{ boxShadow: 'var(--shadow-float)' }}
+                  >
+                    {RAW_POST_SECTIONS.map((sec) => (
+                      <DropdownMenu.Item
+                        key={sec}
+                        onSelect={() => void handleMoveToSection(selectedArray, sec)}
+                        className="rounded-[4px] px-2.5 py-1.5 max-md:py-2.5 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)]"
+                      >
+                        {sec}
+                      </DropdownMenu.Item>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={classifying}
+                onClick={() => void handleRunAiClassification()}
+              >
+                <Sparkles size={13} strokeWidth={1.5} />
+                <span>{classifying ? 'Classifying...' : 'Run AI classification'}</span>
+              </Button>
+
+              {selectedRows.length === 1 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setConvertPost(selectedRows[0])}
+                >
+                  <UserPlus size={13} strokeWidth={1.5} />
+                  <span>Convert to Initial Lead</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+              <div className="relative w-full sm:w-64">
+                <Search
+                  size={14}
+                  strokeWidth={1.5}
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+                />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search posts, name, account (/)"
+                  aria-label="Search raw posts"
+                  className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+                />
+              </div>
+
+              {/* Filter Popover */}
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <Button size="sm" variant="secondary">
+                    <Filter size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                    <span>Filters</span>
+                    {activeFiltersCount > 0 && (
+                      <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
+                        {activeFiltersCount}
+                      </span>
+                    )}
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content
+                    align="start"
+                    sideOffset={6}
+                    className="z-50 w-[min(320px,calc(100vw-24px))] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-3 space-y-2.5 text-[12px]"
+                    style={{ boxShadow: 'var(--shadow-float)' }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-[var(--text)]">Filter Raw Posts</span>
+                      {activeFiltersCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter('');
+                            setAreaFilter('');
+                            setKeywordFilter('');
+                            setAccountFilter('');
+                            setDateFrom('');
+                            setDateTo('');
+                            resetPage();
+                          }}
+                          className="text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Status</label>
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => {
+                          setStatusFilter(e.target.value);
+                          resetPage();
+                        }}
+                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                      >
+                        <option value="">All statuses</option>
+                        {RAW_POST_STATUSES.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                      <select
+                        value={areaFilter}
+                        onChange={(e) => {
+                          setAreaFilter(e.target.value);
+                          resetPage();
+                        }}
+                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                      >
+                        <option value="">All areas</option>
+                        {(filterOptionsQuery.data?.areas ?? []).map((a) => (
+                          <option key={a} value={a}>
+                            {a}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Keyword</label>
+                      <select
+                        value={keywordFilter}
+                        onChange={(e) => {
+                          setKeywordFilter(e.target.value);
+                          resetPage();
+                        }}
+                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                      >
+                        <option value="">All keywords</option>
+                        {(filterOptionsQuery.data?.keywords ?? []).map((k) => (
+                          <option key={k} value={k}>
+                            {k}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Account</label>
+                      <select
+                        value={accountFilter}
+                        onChange={(e) => {
+                          setAccountFilter(e.target.value);
+                          resetPage();
+                        }}
+                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                      >
+                        <option value="">All accounts</option>
+                        {(filterOptionsQuery.data?.accounts ?? []).map((ac) => (
+                          <option key={ac} value={ac}>
+                            {ac}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--muted)]">From</label>
+                        <input
+                          type="date"
+                          value={dateFrom}
+                          onChange={(e) => {
+                            setDateFrom(e.target.value);
+                            resetPage();
+                          }}
+                          className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-1.5 font-mono-tabular text-[11.5px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--muted)]">To</label>
+                        <input
+                          type="date"
+                          value={dateTo}
+                          onChange={(e) => {
+                            setDateTo(e.target.value);
+                            resetPage();
+                          }}
+                          className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-1.5 font-mono-tabular text-[11.5px]"
+                        />
+                      </div>
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
+
+              {/* Active Filter Chips */}
+              {statusFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter('');
+                    resetPage();
+                  }}
+                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="text-[var(--muted)]">Status:</span>
+                  <span>{statusFilter}</span>
+                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                </button>
+              )}
+              {areaFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAreaFilter('');
+                    resetPage();
+                  }}
+                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="text-[var(--muted)]">Area:</span>
+                  <span>{areaFilter}</span>
+                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                </button>
+              )}
+              {keywordFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeywordFilter('');
+                    resetPage();
+                  }}
+                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="text-[var(--muted)]">Keyword:</span>
+                  <span className="font-mono-tabular">{keywordFilter}</span>
+                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                </button>
+              )}
+              {accountFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountFilter('');
+                    resetPage();
+                  }}
+                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                >
+                  <span className="text-[var(--muted)]">Account:</span>
+                  <span>{accountFilter}</span>
+                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <ColumnVisibilityMenu
+                columns={COLUMN_OPTIONS}
+                visibility={columnVisibility}
+                onChange={setColumnVisibility}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={toggleDensity}
+                aria-label={`Switch to ${density === 'normal' ? 'compact' : 'normal'} density`}
+              >
+                <Rows3 size={14} strokeWidth={1.5} className="text-[var(--muted)]" />
+                <span className="hidden sm:inline">
+                  {density === 'compact' ? 'Compact' : 'Normal'}
+                </span>
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Data Grid */}
+      <DataGrid
+        data={rows}
+        columns={columns}
+        density={density}
+        sorting={sorting}
+        onSortingChange={(updater) => {
+          setSorting(updater);
+          resetPage();
+        }}
+        columnVisibility={columnVisibility}
+        onColumnVisibilityChange={setColumnVisibility}
+        columnOrder={columnOrder}
+        onColumnOrderChange={setColumnOrder}
+        columnSizing={columnSizing}
+        onColumnSizingChange={setColumnSizing}
+        enableSelection
+        selectedIds={selectedIds}
+        onSelectedIdsChange={setSelectedIds}
+        activeRowId={activeRowId}
+        onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
+        onOpenRow={(r) => {
+          setActiveRowId(r.id);
+          setDrawerPost(r);
+        }}
+        onFocusSearch={() => searchInputRef.current?.focus()}
+        loading={postsQuery.isLoading}
+        error={postsQuery.isError ? (postsQuery.error as Error).message : null}
+        onRetry={() => void postsQuery.refetch()}
+        emptyMessage="No raw posts match the current section and filters."
+        renderMobileRow={(post, isSelected, onToggleSelect) => (
+          <div className="flex items-start gap-2.5">
+            {onToggleSelect && (
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onChange={() => {}}
+                onClick={onToggleSelect}
+                aria-label={`Select post ${post.id}`}
+                className="mt-1 h-4 w-4 accent-[var(--accent)] shrink-0"
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[13px] text-[var(--text)] truncate">
+                  {post.name || 'Unnamed'}
+                </span>
+                <StatusDot status={post.status} />
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
+                {post.area && <span className="truncate">{post.area}</span>}
+                {post.included_keyword && (
+                  <span className="font-mono-tabular shrink-0">{post.included_keyword}</span>
+                )}
+                <span className="font-mono-tabular ml-auto shrink-0">
+                  {formatDateTime(post.captured_at)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      />
+
+      <PaginationBar
+        page={page}
+        pageSize={PAGE_SIZE}
+        totalCount={totalRows}
+        onPageChange={(nextPage) => setPage(nextPage)}
+      />
+
+      {/* Detail Drawer */}
+      <DetailDrawer
+        open={Boolean(drawerPost)}
+        onClose={() => {
+          setDrawerPost(null);
+          if (searchParams.has('openId')) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('openId');
+            setSearchParams(next, { replace: true });
+          }
+        }}
+        title={drawerPost?.name || 'Raw Post'}
+        subtitle={
+          drawerPost ? `${drawerPost.section} · Captured ${formatDateTime(drawerPost.captured_at)}` : undefined
+        }
+        headerActions={
+          drawerPost && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => setConvertPost(drawerPost)}
+            >
+              <UserPlus size={13} strokeWidth={1.5} />
+              <span>Convert to Lead</span>
+            </Button>
+          )
+        }
+      >
+        {drawerPost && (
+          <>
+            {/* Quick Controls */}
+            <div className="grid grid-cols-2 gap-2 pb-3 border-b border-[var(--hairline)]">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+                  Status
+                </label>
+                <select
+                  value={drawerPost.status}
+                  onChange={(e) =>
+                    void handleStatusChange(drawerPost, e.target.value as RawPostStatus)
+                  }
+                  className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                >
+                  {RAW_POST_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+                  Section
+                </label>
+                <select
+                  value={drawerPost.section}
+                  onChange={(e) =>
+                    void handleMoveToSection([drawerPost.id], e.target.value as RawPostSection)
+                  }
+                  className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                >
+                  {RAW_POST_SECTIONS.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Full Post Text */}
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-[var(--muted)]">Post Text</span>
+                <button
+                  type="button"
+                  onClick={() => void copyText(drawerPost.post_text, 'Post text')}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  <Copy size={12} strokeWidth={1.5} />
+                  <span>Copy</span>
+                </button>
+              </div>
+              <div className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-3 text-[13px] leading-relaxed whitespace-pre-wrap">
+                {drawerPost.post_text}
+              </div>
+            </div>
+
+            {/* Metadata Grid */}
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[12.5px] border-t border-[var(--hairline)] pt-3">
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Area</dt>
+                <dd>{drawerPost.area || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Included Keyword</dt>
+                <dd className="font-mono-tabular">{drawerPost.included_keyword || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Account</dt>
+                <dd>{drawerPost.account || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Account Area</dt>
+                <dd>{drawerPost.account_area || '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Posted D&amp;T</dt>
+                <dd className="font-mono-tabular text-[12px]">
+                  {formatDateTime(drawerPost.posted_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[var(--muted)]">Captured D&amp;T</dt>
+                <dd className="font-mono-tabular text-[12px]">
+                  {formatDateTime(drawerPost.captured_at)}
+                </dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[11px] text-[var(--muted)]">Post Link</dt>
+                <dd className="mt-0.5 flex items-center gap-2">
+                  <a
+                    href={drawerPost.post_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline break-all"
+                  >
+                    {drawerPost.post_link}
+                  </a>
+                  <button
+                    type="button"
+                    aria-label="Copy link"
+                    onClick={() => void copyText(drawerPost.post_link, 'Post link')}
+                    className="shrink-0 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Copy size={13} strokeWidth={1.5} />
+                  </button>
+                </dd>
+              </div>
+            </dl>
+
+            {/* History */}
+            <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-[var(--muted)]">Record History</div>
+              <ul className="space-y-1.5 text-[12px]">
+                <li className="flex items-center justify-between text-[var(--muted)]">
+                  <span>Captured into {drawerPost.account || 'ingestion'}</span>
+                  <span className="font-mono-tabular">{formatDateTime(drawerPost.captured_at)}</span>
+                </li>
+                {drawerPost.ai_classified_at && (
+                  <li className="flex items-center justify-between text-[var(--muted)]">
+                    <span>AI classified as {drawerPost.status}</span>
+                    <span className="font-mono-tabular">
+                      {formatDateTime(drawerPost.ai_classified_at)}
+                    </span>
+                  </li>
+                )}
+                {(linkedLeadsQuery.data ?? []).map((lead) => (
+                  <li
+                    key={lead.id}
+                    className="flex items-center justify-between text-[var(--text)]"
+                  >
+                    <span>
+                      Converted to lead ({lead.cust_name} · {lead.lead_status})
+                    </span>
+                    <span className="font-mono-tabular text-[var(--muted)]">
+                      {formatDateTime(lead.created_at)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </>
+        )}
+      </DetailDrawer>
+
+      <ConvertLeadDialog
+        post={convertPost}
+        open={Boolean(convertPost)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setConvertPost(null);
+        }}
+        onConverted={() => {
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_post_linked_leads'] });
+        }}
+      />
+    </div>
+  );
+}

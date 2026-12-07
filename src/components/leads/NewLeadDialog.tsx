@@ -1,0 +1,224 @@
+import { useEffect, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
+import { normalizePhone } from '../../lib/format';
+import { useAuth } from '../../contexts/AuthContext';
+import { useToast } from '../../contexts/ToastContext';
+import type { InitialLead } from '../../types/database';
+import { Button, Input, Textarea } from '../ui/Primitives';
+import { StatusDot } from '../ui/StatusDot';
+
+interface NewLeadDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: () => void;
+}
+
+export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogProps) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+
+  const [custName, setCustName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [area, setArea] = useState('');
+  const [service, setService] = useState('');
+  const [firstMessage, setFirstMessage] = useState('');
+  const [duplicateMatch, setDuplicateMatch] = useState<Pick<
+    InitialLead,
+    'id' | 'cust_name' | 'phone_number' | 'lead_status'
+  > | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setCustName('');
+      setPhoneNumber('');
+      setArea('');
+      setService('');
+      setFirstMessage('');
+      setDuplicateMatch(null);
+      setError(null);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const digits = normalizePhone(phoneNumber);
+    if (digits.length < 7) {
+      setDuplicateMatch(null);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      const { data } = await supabase.rpc('find_duplicate_lead_by_phone', {
+        p_phone: phoneNumber,
+      });
+      const match = Array.isArray(data) ? data[0] : null;
+      setDuplicateMatch((match as typeof duplicateMatch) ?? null);
+    }, 200);
+
+    return () => window.clearTimeout(timer);
+  }, [open, phoneNumber]);
+
+  const handleSave = async (markAsDuplicate: boolean) => {
+    if (!custName.trim() || !phoneNumber.trim()) {
+      setError('Customer name and phone number are required.');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+
+    const leadStatus = markAsDuplicate ? 'Duplicate' : 'New to Contact';
+
+    const { error: insertErr } = await supabase.from('initial_leads').insert({
+      cust_name: custName.trim(),
+      phone_number: phoneNumber.trim(),
+      area: area.trim(),
+      service: service.trim(),
+      lead_status: leadStatus,
+      first_message: firstMessage.trim(),
+      created_by: user?.id ?? null,
+    });
+
+    setSubmitting(false);
+    if (insertErr) {
+      setError(insertErr.message);
+      return;
+    }
+
+    toast(markAsDuplicate ? 'Lead added as Duplicate' : 'Initial lead added');
+    onOpenChange(false);
+    onCreated();
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Content
+          aria-label="Add Initial Lead"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          style={{ boxShadow: 'var(--shadow-float)' }}
+        >
+          <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
+            <Dialog.Title className="text-[14px] font-semibold">Add Initial Lead</Dialog.Title>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close dialog"
+                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              >
+                <X size={14} strokeWidth={1.5} />
+              </button>
+            </Dialog.Close>
+          </div>
+
+          <div className="mt-3 space-y-3">
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Cust Name
+              </label>
+              <Input
+                autoFocus
+                value={custName}
+                onChange={(e) => setCustName(e.target.value)}
+                placeholder="Customer full name"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Phone Number
+              </label>
+              <Input
+                value={phoneNumber}
+                onChange={(e) => setPhoneNumber(e.target.value)}
+                placeholder="+1 512-555-0142"
+                className="font-mono-tabular"
+              />
+              {duplicateMatch && (
+                <div className="mt-1.5 rounded-[4px] border border-[var(--status-ochre)] bg-[var(--bg)] px-2.5 py-2 text-[12px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Existing lead with this phone: <strong>{duplicateMatch.cust_name}</strong>
+                    </span>
+                    <StatusDot status={duplicateMatch.lead_status} />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Area
+                </label>
+                <Input
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  placeholder="North Austin, TX"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Service
+                </label>
+                <Input
+                  value={service}
+                  onChange={(e) => setService(e.target.value)}
+                  placeholder="Plumbing"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                First Message
+              </label>
+              <Textarea
+                rows={3}
+                value={firstMessage}
+                onChange={(e) => setFirstMessage(e.target.value)}
+                placeholder="Initial outreach message..."
+              />
+            </div>
+
+            {error && (
+              <p role="alert" className="text-[12px] text-[var(--status-brick)]">
+                {error}
+              </p>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[var(--hairline)]">
+            <Dialog.Close asChild>
+              <Button type="button" variant="secondary">
+                Cancel
+              </Button>
+            </Dialog.Close>
+            {duplicateMatch && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting}
+                onClick={() => void handleSave(true)}
+              >
+                Mark as Duplicate
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="primary"
+              disabled={submitting}
+              onClick={() => void handleSave(false)}
+            >
+              {submitting ? 'Adding...' : duplicateMatch ? 'Create anyway' : 'Add Lead'}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

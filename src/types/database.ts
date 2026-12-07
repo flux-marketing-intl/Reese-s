@@ -1,0 +1,142 @@
+export type AppRole = 'admin' | 'lead_updater';
+
+export type RawPostStatus = 'New' | 'Qualified' | 'Not a lead';
+
+export type RawPostSection =
+  | 'All Posts'
+  | 'Initial Leads'
+  | 'Duplicate'
+  | 'Wrong Posts'
+  | 'Number Not Found';
+
+export const RAW_POST_SECTIONS: RawPostSection[] = [
+  'All Posts',
+  'Initial Leads',
+  'Duplicate',
+  'Wrong Posts',
+  'Number Not Found',
+];
+
+export const RAW_POST_STATUSES: RawPostStatus[] = ['New', 'Qualified', 'Not a lead'];
+
+export type LeadStatus =
+  | 'New to Contact'
+  | 'Sent'
+  | 'No response back'
+  | 'Interested'
+  | 'Not Interested'
+  | 'Irrelevant'
+  | 'Need Follow Up'
+  | 'Wrong Number'
+  | 'Duplicate';
+
+export const LEAD_STATUSES: LeadStatus[] = [
+  'New to Contact',
+  'Sent',
+  'No response back',
+  'Interested',
+  'Not Interested',
+  'Irrelevant',
+  'Need Follow Up',
+  'Wrong Number',
+  'Duplicate',
+];
+
+export interface Profile {
+  id: string;
+  full_name: string;
+  email: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TeamUser extends Profile {
+  role: AppRole;
+}
+
+export interface RawPost {
+  id: number;
+  name: string;
+  area: string;
+  post_text: string;
+  post_link: string;
+  status: RawPostStatus;
+  section: RawPostSection;
+  posted_at: string | null;
+  captured_at: string;
+  included_keyword: string;
+  account: string;
+  account_area: string;
+  ai_classified_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RawPostSummary {
+  total: number;
+  captured_today: number;
+  sections: Record<RawPostSection, number>;
+}
+
+export interface InitialLead {
+  id: number;
+  raw_post_id: number | null;
+  cust_name: string;
+  phone_number: string;
+  area: string;
+  service: string;
+  lead_status: LeadStatus;
+  first_message: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeadStatusHistory {
+  id: number;
+  lead_id: number;
+  changed_by: string | null;
+  changed_by_name: string;
+  from_status: string | null;
+  to_status: string;
+  changed_at: string;
+}
+
+export interface Technician {
+  id: number;
+  tech_name: string;
+  business_name: string;
+  phone_number: string;
+  area: string;
+  service: string;
+  chat_link: string;
+  remarks: string;
+  remarks_updated_by: string | null;
+  remarks_updated_by_name: string;
+  remarks_updated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SettingsRow {
+  id: number;
+  ai_system_prompt: string;
+  included_services: string[];
+  included_keywords: string[];
+  ai_model: string;
+  ingest_api_key_preview: string;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+export interface ActivityLogRow {
+  id: number;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}

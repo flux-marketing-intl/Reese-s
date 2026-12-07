@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  --bg: #F6F3EE;
+  --surface: #FBF9F6;
+  --surface-hover: #EFEAE2;
+  --surface-selected: #E9E2D7;
+  --hairline: #E4DED5;
+  --text: #1F1B16;
+  --muted: #7A7167;
+  --accent: #C8741A;
+  --accent-hover: #B06312;
+  --accent-text: #FBF9F6;
+
+  --status-olive: #58723E;
+  --status-ochre: #A87220;
+  --status-slate: #5B6B7A;
+  --status-brick: #9E4A42;
+  --status-stone: #7A7167;
+
+  --shadow-float: 0 4px 16px rgba(31, 27, 22, 0.08), 0 1px 3px rgba(31, 27, 22, 0.05);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #14110F;
+  --surface: #1B1714;
+  --surface-hover: #241F1B;
+  --surface-selected: #2D2621;
+  --hairline: #2A2521;
+  --text: #EDE7DF;
+  --muted: #8F857A;
+  --accent: #E0913A;
+  --accent-hover: #EB9E49;
+  --accent-text: #14110F;
+
+  --status-olive: #87A967;
+  --status-ochre: #D4A148;
+  --status-slate: #8698AA;
+  --status-brick: #CA756C;
+  --status-stone: #8F857A;
+
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    overflow-x: hidden;
+  }
+
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--hairline);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+.font-mono-tabular {
+  font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.transition-ui {
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Custom hairline scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hairline);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+/* Hide scrollbars cleanly where horizontal scrolling tabs are used on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
