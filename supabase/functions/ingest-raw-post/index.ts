@@ -142,20 +142,37 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const { data: inserted, error: upsertErr } = await adminClient
-    .from('raw_posts')
-    .upsert(rows, { onConflict: 'post_link', ignoreDuplicates: true })
-    .select('id, post_link');
+  let inserted = 0;
+  let flaggedDuplicates = 0;
+  let skippedRetries = 0;
 
-  if (upsertErr) {
-    return json({ error: upsertErr.message }, 500);
+  // Process rows sequentially so the first occurrence in a batch becomes the original
+  // and subsequent canonical/detail matches see it in the BEFORE INSERT trigger.
+  for (const row of rows) {
+    const { data: ins, error: upsertErr } = await adminClient
+      .from('raw_posts')
+      .upsert(row, { onConflict: 'post_link', ignoreDuplicates: true })
+      .select('id, duplicate_detected');
+
+    if (upsertErr) {
+      return json({ error: upsertErr.message }, 500);
+    }
+
+    if (ins && ins.length > 0) {
+      inserted++;
+      if (ins[0].duplicate_detected) {
+        flaggedDuplicates++;
+      }
+    } else {
+      skippedRetries++;
+    }
   }
 
-  const insertedCount = inserted?.length ?? 0;
   return json({
     ok: true,
     received: rows.length,
-    inserted: insertedCount,
-    skipped_duplicates: rows.length - insertedCount,
+    inserted,
+    flagged_duplicates: flaggedDuplicates,
+    skipped_retries: skippedRetries,
   });
 });

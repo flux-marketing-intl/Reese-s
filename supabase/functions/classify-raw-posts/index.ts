@@ -19,6 +19,7 @@ interface RawPostRow {
   post_text: string;
   status: string;
   section: string;
+  duplicate_detected: boolean;
 }
 
 interface ClassificationItem {
@@ -150,7 +151,7 @@ Deno.serve(async (req: Request) => {
       .single(),
     adminClient
       .from('raw_posts')
-      .select('id, post_text, status, section')
+      .select('id, post_text, status, section, duplicate_detected')
       .in('id', rawIds),
   ]);
 
@@ -167,7 +168,7 @@ Deno.serve(async (req: Request) => {
 
   for (const post of allPosts) {
     const textLen = (post.post_text ?? '').trim().length;
-    if (post.section === 'Duplicate' || textLen < 20 || post.status !== 'New') {
+    if (post.duplicate_detected || post.section === 'Duplicate' || textLen < 20 || post.status !== 'New') {
       skipped++;
       continue;
     }

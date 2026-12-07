@@ -3,7 +3,11 @@ import type { ColumnOrderState, ColumnSizingState, VisibilityState } from '@tans
 
 export type GridDensity = 'normal' | 'compact';
 
-export function useGridPreferences(storageKey: string, defaultOrder: string[]) {
+export function useGridPreferences(
+  storageKey: string,
+  defaultOrder: string[],
+  defaultVisibility: VisibilityState = {},
+) {
   const [density, setDensityState] = useState<GridDensity>(() => {
     try {
       const saved = localStorage.getItem(`reeses.grid.${storageKey}.density`);
@@ -17,11 +21,13 @@ export function useGridPreferences(storageKey: string, defaultOrder: string[]) {
   const [columnVisibility, setColumnVisibilityState] = useState<VisibilityState>(() => {
     try {
       const saved = localStorage.getItem(`reeses.grid.${storageKey}.visibility`);
-      if (saved) return JSON.parse(saved) as VisibilityState;
+      if (saved) {
+        return { ...defaultVisibility, ...(JSON.parse(saved) as VisibilityState) };
+      }
     } catch {
       // Ignore storage parse errors
     }
-    return {};
+    return defaultVisibility;
   });
 
   const [columnOrder, setColumnOrder] = useState<ColumnOrderState>(defaultOrder);

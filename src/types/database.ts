@@ -19,6 +19,22 @@ export const RAW_POST_SECTIONS: RawPostSection[] = [
 
 export const RAW_POST_STATUSES: RawPostStatus[] = ['New', 'Qualified', 'Not a lead'];
 
+export type DuplicateMatchType = 'post_id' | 'canonical_link' | 'details_all_four';
+
+export interface DuplicateSnapshot {
+  id: number;
+  name: string;
+  account: string;
+  area: string;
+  account_area?: string;
+  posted_at: string | null;
+  captured_at: string;
+  post_text: string;
+  section: RawPostSection | string;
+  status: RawPostStatus | string;
+  post_link: string;
+}
+
 export type LeadStatus =
   | 'New to Contact'
   | 'Sent'
@@ -61,6 +77,8 @@ export interface RawPost {
   area: string;
   post_text: string;
   post_link: string;
+  canonical_post_id: string | null;
+  canonical_post_link: string | null;
   status: RawPostStatus;
   section: RawPostSection;
   posted_at: string | null;
@@ -69,8 +87,40 @@ export interface RawPost {
   account: string;
   account_area: string;
   ai_classified_at: string | null;
+  duplicate_detected: boolean;
+  duplicate_match_type: DuplicateMatchType | null;
+  duplicate_reason: string | null;
+  duplicate_key: string | null;
+  duplicate_of_post_id: number | null;
+  duplicate_snapshot: DuplicateSnapshot | null;
+  section_changed_by: string | null;
+  section_changed_by_name: string | null;
+  section_changed_at: string | null;
+  previous_section: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface RawPostSectionHistory {
+  id: number;
+  post_id: number;
+  from_section: string | null;
+  to_section: string;
+  changed_by: string | null;
+  changed_by_name: string;
+  source: 'user' | 'system' | 'ingest';
+  reason: string | null;
+  created_at: string;
+}
+
+export interface DuplicateOriginalDetails {
+  original: RawPost | null;
+  linked_lead: {
+    id: number;
+    cust_name: string;
+    lead_status: LeadStatus;
+    created_at: string;
+  } | null;
 }
 
 export interface RawPostSummary {

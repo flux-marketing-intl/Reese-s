@@ -799,6 +799,29 @@ function IngestionSection() {
   );
 }
 
+const ACTIVITY_ACTION_LABELS: Record<string, string> = {
+  'raw_post.section.all_posts': 'Moved post to All Posts',
+  'raw_post.section.initial_leads': 'Moved post to Initial Leads',
+  'raw_post.section.duplicate': 'Moved post to Duplicate',
+  'raw_post.section.wrong_posts': 'Moved post to Wrong Posts',
+  'raw_post.section.number_not_found': 'Moved post to Number Not Found',
+  'raw_post.section.bulk_move': 'Bulk section move',
+  ai_classification_run: 'Ran AI classification',
+  lead_created: 'Created Initial Lead',
+  lead_status_changed: 'Changed lead status',
+  user_created: 'Created user',
+  user_password_changed: 'Updated user password',
+  user_role_changed: 'Changed user role',
+  user_deactivated: 'Deactivated user',
+  user_reactivated: 'Reactivated user',
+  ingest_key_regenerated: 'Regenerated ingestion key',
+  ai_settings_updated: 'Updated AI settings',
+};
+
+function formatActivityAction(action: string): string {
+  return ACTIVITY_ACTION_LABELS[action] ?? action;
+}
+
 function ActivityLogSection() {
   const logsQuery = useQuery<ActivityLogRow[]>({
     queryKey: ['activity_log_list'],
@@ -865,7 +888,9 @@ function ActivityLogSection() {
                   {formatDateTime(row.created_at)}
                 </td>
                 <td className="px-2.5 font-medium truncate">{row.actor_name}</td>
-                <td className="px-2.5 font-mono-tabular text-[12px]">{row.action}</td>
+                <td className="px-2.5 text-[12px]" title={row.action}>
+                  {formatActivityAction(row.action)}
+                </td>
                 <td className="px-2.5 font-mono-tabular text-[12px] text-[var(--muted)]">
                   {row.entity_type} {row.entity_id ? `#${row.entity_id}` : ''}
                 </td>

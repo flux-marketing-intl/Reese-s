@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   ChevronDown,
   Copy,
@@ -16,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatDateTime, formatShortUrl, getViewerTimeZone } from '../lib/format';
+import { formatDateTime, formatRelativeTime, formatShortUrl, getViewerTimeZone } from '../lib/format';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
@@ -26,12 +27,14 @@ import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
 import { StatusDot } from '../components/ui/StatusDot';
 import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
+import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetailsDialog';
 import {
   RAW_POST_SECTIONS,
   RAW_POST_STATUSES,
   type InitialLead,
   type RawPost,
   type RawPostSection,
+  type RawPostSectionHistory,
   type RawPostStatus,
   type RawPostSummary,
 } from '../types/database';
@@ -49,6 +52,8 @@ const COLUMN_OPTIONS = [
   { id: 'included_keyword', label: 'Included Keyword' },
   { id: 'account', label: 'Account' },
   { id: 'account_area', label: 'Account Area' },
+  { id: 'section_changed_by_name', label: 'Moved By' },
+  { id: 'section_changed_at', label: 'Moved At' },
 ];
 
 interface KeysetCursor {
@@ -100,6 +105,7 @@ export function RawPostsPage() {
   const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
   const [drawerPost, setDrawerPost] = useState<RawPost | null>(null);
   const [convertPost, setConvertPost] = useState<RawPost | null>(null);
+  const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
   const [classifying, setClassifying] = useState(false);
 
   const {
@@ -114,6 +120,10 @@ export function RawPostsPage() {
   } = useGridPreferences(
     'raw_posts',
     COLUMN_OPTIONS.map((c) => c.id),
+    {
+      section_changed_by_name: false,
+      section_changed_at: false,
+    },
   );
 
   // Debounce search
@@ -269,7 +279,7 @@ export function RawPostsPage() {
       });
   }, [openIdParam, postsQuery.data?.rows]);
 
-  // Linked Initial Leads for the currently open drawer post
+  // Linked Initial Leads & Section History for the currently open drawer post
   const linkedLeadsQuery = useQuery<InitialLead[]>({
     queryKey: ['raw_post_linked_leads', drawerPost?.id],
     enabled: Boolean(drawerPost?.id),
@@ -285,6 +295,21 @@ export function RawPostsPage() {
     },
   });
 
+  const sectionHistoryQuery = useQuery<RawPostSectionHistory[]>({
+    queryKey: ['raw_post_section_history', drawerPost?.id],
+    enabled: Boolean(drawerPost?.id),
+    queryFn: async () => {
+      if (!drawerPost) return [];
+      const { data, error } = await supabase
+        .from('raw_post_section_history')
+        .select('*')
+        .eq('post_id', drawerPost.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as RawPostSectionHistory[];
+    },
+  });
+
   // Realtime subscription
   useEffect(() => {
     const channel = supabase
@@ -295,6 +320,7 @@ export function RawPostsPage() {
         () => {
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
         },
       )
       .subscribe();
@@ -338,10 +364,16 @@ export function RawPostsPage() {
       setDrawerPost({ ...drawerPost, section: targetSection });
     }
 
-    const { error } = await supabase
-      .from('raw_posts')
-      .update({ section: targetSection })
-      .in('id', ids);
+    const { error } =
+      ids.length > 1
+        ? await supabase.rpc('bulk_move_raw_post_section', {
+            p_post_ids: ids,
+            p_to_section: targetSection,
+          })
+        : await supabase
+            .from('raw_posts')
+            .update({ section: targetSection })
+            .eq('id', ids[0]);
 
     if (error) {
       prevList.forEach(([key, val]) => queryClient.setQueryData(key, val));
@@ -353,6 +385,8 @@ export function RawPostsPage() {
     toast(`Moved ${ids.length} ${ids.length === 1 ? 'post' : 'posts'} to ${targetSection}`);
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
   };
 
   // Optimistic status update
@@ -426,11 +460,26 @@ export function RawPostsPage() {
         id: 'name',
         accessorKey: 'name',
         header: 'Name',
-        size: 145,
+        size: 165,
         cell: ({ row }) => (
-          <span className="font-medium text-[var(--text)] block truncate">
-            {row.original.name || '—'}
-          </span>
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <span className="font-medium text-[var(--text)] truncate">
+              {row.original.name || '—'}
+            </span>
+            {row.original.duplicate_detected && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDuplicateDialogPost(row.original);
+                }}
+                title={row.original.duplicate_reason || 'View duplicate details'}
+                className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+              >
+                Dup
+              </button>
+            )}
+          </div>
         ),
       },
       {
@@ -539,6 +588,24 @@ export function RawPostsPage() {
         header: 'Account Area',
         size: 125,
         cell: ({ row }) => <TruncatedCell text={row.original.account_area} />,
+      },
+      {
+        id: 'section_changed_by_name',
+        accessorKey: 'section_changed_by_name',
+        header: 'Moved By',
+        size: 140,
+        cell: ({ row }) => <TruncatedCell text={row.original.section_changed_by_name} />,
+      },
+      {
+        id: 'section_changed_at',
+        accessorKey: 'section_changed_at',
+        header: 'Moved At',
+        size: 150,
+        cell: ({ row }) => (
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {formatDateTime(row.original.section_changed_at)}
+          </span>
+        ),
       },
     ],
     [copyText],
@@ -965,9 +1032,23 @@ export function RawPostsPage() {
             )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-[13px] text-[var(--text)] truncate">
-                  {post.name || 'Unnamed'}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-medium text-[13px] text-[var(--text)] truncate">
+                    {post.name || 'Unnamed'}
+                  </span>
+                  {post.duplicate_detected && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDuplicateDialogPost(post);
+                      }}
+                      className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)] hover:text-[var(--accent)] px-1 py-0.5"
+                    >
+                      Dup
+                    </button>
+                  )}
+                </div>
                 <StatusDot status={post.status} />
               </div>
               <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
@@ -1008,14 +1089,25 @@ export function RawPostsPage() {
         }
         headerActions={
           drawerPost && (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => setConvertPost(drawerPost)}
-            >
-              <UserPlus size={13} strokeWidth={1.5} />
-              <span>Convert to Lead</span>
-            </Button>
+            <>
+              {drawerPost.duplicate_detected && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setDuplicateDialogPost(drawerPost)}
+                >
+                  Duplicate details
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => setConvertPost(drawerPost)}
+              >
+                <UserPlus size={13} strokeWidth={1.5} />
+                <span>Convert to Lead</span>
+              </Button>
+            </>
           )
         }
       >
@@ -1132,6 +1224,49 @@ export function RawPostsPage() {
               </div>
             </dl>
 
+            {/* Section History */}
+            <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-[var(--muted)]">Section history</div>
+              {sectionHistoryQuery.isLoading ? (
+                <div className="text-[12px] text-[var(--muted)]">Loading section history...</div>
+              ) : (sectionHistoryQuery.data ?? []).length === 0 ? (
+                <div className="text-[12px] text-[var(--muted)]">No section moves recorded.</div>
+              ) : (
+                <Tooltip.Provider delayDuration={200}>
+                  <ul className="space-y-1.5 text-[12px]">
+                    {(sectionHistoryQuery.data ?? []).map((item) => (
+                      <Tooltip.Root key={item.id}>
+                        <Tooltip.Trigger asChild>
+                          <li className="flex flex-col gap-0.5 border-b border-[var(--hairline)] pb-1.5 last:border-b-0 cursor-default">
+                            <div className="text-[var(--text)]">
+                              Moved to <strong>{item.to_section}</strong> · {item.changed_by_name} ·{' '}
+                              <span className="text-[var(--muted)]">
+                                {formatRelativeTime(item.created_at)}
+                              </span>
+                            </div>
+                            {item.reason && (
+                              <div className="text-[11.5px] text-[var(--muted)]">{item.reason}</div>
+                            )}
+                          </li>
+                        </Tooltip.Trigger>
+                        <Tooltip.Portal>
+                          <Tooltip.Content
+                            side="top"
+                            align="start"
+                            sideOffset={4}
+                            className="z-50 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 py-1 font-mono-tabular text-[11.5px] text-[var(--text)]"
+                            style={{ boxShadow: 'var(--shadow-float)' }}
+                          >
+                            {formatDateTime(item.created_at)}
+                          </Tooltip.Content>
+                        </Tooltip.Portal>
+                      </Tooltip.Root>
+                    ))}
+                  </ul>
+                </Tooltip.Provider>
+              )}
+            </div>
+
             {/* History */}
             <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
               <div className="text-[11px] font-medium text-[var(--muted)]">Record History</div>
@@ -1177,6 +1312,31 @@ export function RawPostsPage() {
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
           void queryClient.invalidateQueries({ queryKey: ['raw_post_linked_leads'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+        }}
+      />
+
+      <DuplicateDetailsDialog
+        post={duplicateDialogPost}
+        open={Boolean(duplicateDialogPost)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setDuplicateDialogPost(null);
+        }}
+        onOpenOriginal={(original) => {
+          setActiveRowId(original.id);
+          setDrawerPost(original);
+        }}
+        onSendToDuplicate={async (post) => {
+          await handleMoveToSection([post.id], 'Duplicate');
+        }}
+        onResolved={() => {
+          if (drawerPost && duplicateDialogPost?.id === drawerPost.id) {
+            setDrawerPost({ ...drawerPost, duplicate_detected: false, section: 'All Posts' });
+          }
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+          void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
         }}
       />
     </div>
