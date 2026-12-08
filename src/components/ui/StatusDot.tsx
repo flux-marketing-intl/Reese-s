@@ -22,6 +22,12 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   // User statuses
   Active: 'var(--status-olive)',
   Inactive: 'var(--status-stone)',
+
+  // Auto AI run outcomes
+  started: 'var(--status-ochre)',
+  completed: 'var(--status-olive)',
+  failed: 'var(--status-brick)',
+  stale: 'var(--status-brick)',
 };
 
 export function getStatusColor(status: AnyStatus): string {

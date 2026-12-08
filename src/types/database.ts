@@ -178,7 +178,6 @@ export interface SettingsRow {
   ai_auto_enabled: boolean;
   ai_auto_interval_minutes: number;
   ai_auto_batch_size: number;
-  ai_auto_daily_cap: number;
   ai_auto_last_run_at: string | null;
   ai_auto_last_result: Record<string, unknown> | null;
   ai_auto_consecutive_failures: number;
@@ -192,13 +191,29 @@ export interface AiAutoStatus {
   enabled: boolean;
   interval_minutes: number;
   batch_size: number;
-  daily_cap: number;
   last_run_at: string | null;
   last_result: Record<string, unknown> | null;
   consecutive_failures: number;
   disabled_by_failures: boolean;
   disabled_reason: string | null;
   checked_today: number;
+}
+
+export type AiAutoRunOutcome = 'started' | 'completed' | 'failed' | 'stale';
+export type AiAutoRunSource = 'cron' | 'manual_run_now';
+
+export interface AiAutoRun {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  outcome: AiAutoRunOutcome;
+  analyzed: number;
+  yes: number;
+  no: number;
+  failed_batches: number;
+  error: string | null;
+  request_id: number | null;
+  source: AiAutoRunSource;
 }
 
 export interface ActivityLogRow {

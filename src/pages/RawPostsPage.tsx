@@ -21,6 +21,7 @@ import { formatDateTime, formatRelativeTime, formatShortUrl, getViewerTimeZone }
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
+import { useThrottledInvalidate } from '../hooks/useThrottledInvalidate';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
 import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { PaginationBar } from '../components/grid/PaginationBar';
@@ -111,6 +112,9 @@ export function RawPostsPage() {
   const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
   const [classifying, setClassifying] = useState(false);
   const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
+  const throttledInvalidate = useThrottledInvalidate(queryClient, 2500);
+  const drawerPostIdRef = useRef<number | null>(null);
+  drawerPostIdRef.current = drawerPost?.id ?? null;
 
   const {
     density,
@@ -354,7 +358,7 @@ export function RawPostsPage() {
     },
   });
 
-  // Realtime subscription
+  // Realtime subscription (throttled to at most once per 2.5s window across bursts)
   useEffect(() => {
     const channel = supabase
       .channel('raw-posts-realtime')
@@ -362,11 +366,16 @@ export function RawPostsPage() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'raw_posts' },
         () => {
-          void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
-          void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
-          void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
-          void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
-          void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+          const keys: Array<readonly unknown[]> = [
+            ['raw_posts_summary'],
+            ['raw_posts_list'],
+            ['raw_posts_pending_count'],
+            ['ai_auto_status'],
+          ];
+          if (drawerPostIdRef.current !== null) {
+            keys.push(['raw_post_section_history', drawerPostIdRef.current]);
+          }
+          throttledInvalidate(keys);
         },
       )
       .on(
@@ -377,11 +386,11 @@ export function RawPostsPage() {
           if (
             action === 'ai_classification_auto_run' ||
             action === 'ai_classification_auto_disabled' ||
+            action === 'ai_classification_auto_stale' ||
             action === 'ai_classification_run' ||
             action === 'ai_settings_updated'
           ) {
-            void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
-            void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+            throttledInvalidate([['ai_auto_status'], ['raw_posts_pending_count']]);
           }
         },
       )
@@ -390,7 +399,7 @@ export function RawPostsPage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [queryClient]);
+  }, [throttledInvalidate]);
 
   const copyText = useCallback(
     async (text: string, label: string) => {

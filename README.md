@@ -36,7 +36,8 @@ Migrations live in `supabase/migrations/`:
 4. `20261206193000_grant_service_role_privileges.sql` — Full privileges for `service_role` used inside Edge Functions.
 5. `20261206194000_duplicate_phone_rpc.sql` — Digit-normalized duplicate phone lookup RPC (`find_duplicate_lead_by_phone`).
 6. `20261208003000_raw_posts_canonicalizer.sql` – `20261208005000_raw_post_section_history.sql` — Canonical post link/ID normalization, duplicate detection fields/RPCs, and raw post section movement history.
-7. `20261208010000_ai_check_and_auto_mode.sql` — Pending count & atomic batch-claiming RPCs, server-side Auto AI settings/status helpers, `pg_cron` + `pg_net` schedule (`reeses-auto-ai-classify`), and Vault secret (`ai_cron_secret`).
+7. `20261208010000_ai_check_and_auto_mode.sql` – `20261208011500_fix_service_role_cron_rpc_security_definer.sql` — Pending count & atomic batch-claiming RPCs, server-side Auto AI settings/status helpers, `pg_cron` + `pg_net` schedule (`reeses-auto-ai-classify`), Vault secret (`ai_cron_secret`), and `service_role` RPC security-definer wrappers.
+8. `20261208150000_remove_daily_cap_and_add_ai_auto_runs.sql` — Removes the old daily limit column/check from `settings`, adds `public.ai_auto_runs` ledger + admin RLS, stale-run sweeping (4-minute timeout -> `'stale'`), overlap check against active `'started'` runs, and 14-day retention cleanup.
 
 Apply migrations to a linked Supabase project with:
 
@@ -52,7 +53,7 @@ Edge functions live in `supabase/functions/`:
 - `admin-users`: Admin-only user creation, password updates, role changes, account deactivation/reactivation, and ingestion API key rotation. (`verify_jwt: true`)
 - `ingest-raw-post`: Chrome extension ingestion endpoint authenticated via `x-api-key` header. Idempotent on `post_link` and computes `included_keyword` server-side when omitted. (`verify_jwt: false`)
 - `classify-raw-posts`: Batched (10 per request, max 50 per run) OpenAI classification supporting both explicit `postIds` and atomic `mode: 'next_pending'` selection/claiming, with strict JSON schema validation and per-batch persistence. (`verify_jwt: true`)
-- `classify-raw-posts-auto`: Server-side scheduled AI classification worker invoked by `pg_cron` + `pg_net` and authenticated solely via `x-cron-secret` checked in constant time against Vault (`ai_cron_secret`), with overlap protection, daily UTC cap enforcement, and a 5-failure circuit breaker. (`verify_jwt: false`)
+- `classify-raw-posts-auto`: Server-side scheduled AI classification worker invoked by `pg_cron` + `pg_net` and authenticated solely via `x-cron-secret` checked in constant time against Vault (`ai_cron_secret`), with overlap protection, `ai_auto_runs` ledger + stale run detection, and a 5-failure circuit breaker. (`verify_jwt: false`)
 
 Deploy all functions:
 
@@ -68,7 +69,7 @@ supabase functions deploy classify-raw-posts-auto --no-verify-jwt
 1. Ensure the `pg_cron` and `pg_net` Postgres extensions are enabled (`20261208010000_ai_check_and_auto_mode.sql` enables them).
 2. Confirm a random shared secret named `ai_cron_secret` exists in Supabase Vault (`vault.secrets`). Migration `20261208010000_ai_check_and_auto_mode.sql` generates one automatically if absent.
 3. If deploying to a different Supabase project ref, update the Edge Function URL in `private.dispatch_auto_ai_classification(boolean)` to match `https://<your-project-ref>.supabase.co/functions/v1/classify-raw-posts-auto`.
-4. Set `OPENAI_API_KEY` in Edge Function secrets, open **Settings → AI Classification** as an admin, toggle **Enable automatic classification**, choose interval / batch size / daily cap, and click **Save Configuration**. Use **Run now** to test immediately.
+4. Set `OPENAI_API_KEY` in Edge Function secrets, open **Settings → AI Classification** as an admin, toggle **Enable automatic classification**, choose interval and batch size, and click **Save Configuration**. Use **Run now** to test immediately.
 
 Set required Edge Function secrets:
 
@@ -78,12 +79,30 @@ supabase secrets set OPENAI_API_KEY=sk-...
 
 (`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are automatically injected into Supabase Edge Functions.)
 
-## Seeded Accounts & Sample Data
+## Creating the First Admin
 
-For initial sign-in on this environment (change passwords immediately after signing in):
+> **Security notice:** Credentials that were previously published in this repository's git history must be treated as compromised. Rotate them in Supabase.
 
-- **Admin**: `admin@reeses.app` / `ReesesAdmin!2026`
-- **Lead Updater (sample)**: `updater@reeses.app` / `ReesesUpdater!2026`
+Create the initial administrator without storing any passwords in the repository:
+
+1. In **Supabase Dashboard → Authentication → Users**, click **Add user** and create an account using the owner's email and a strong password chosen by the owner. Copy the created user's UUID.
+2. Run this SQL in **Supabase Dashboard → SQL Editor** using placeholders for the new user:
+
+```sql
+insert into public.profiles (id, full_name, email, is_active)
+values ('<USER_UUID>', '<ADMIN_NAME>', '<ADMIN_EMAIL>', true)
+on conflict (id) do update
+  set full_name = excluded.full_name,
+      email = excluded.email,
+      is_active = true;
+
+insert into public.user_roles (user_id, role)
+values ('<USER_UUID>', 'admin')
+on conflict (user_id) do update
+  set role = 'admin';
+```
+
+3. Sign in to the app and update your password or invite Lead Updaters from **Settings → Users**.
 
 To remove seeded sample rows before production use, run:
 

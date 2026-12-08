@@ -9,7 +9,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { StatusDot } from '../components/ui/StatusDot';
-import type { ActivityLogRow, AiAutoStatus, AppRole, SettingsRow, TeamUser } from '../types/database';
+import type {
+  ActivityLogRow,
+  AiAutoRun,
+  AiAutoStatus,
+  AppRole,
+  SettingsRow,
+  TeamUser,
+} from '../types/database';
 
 type SettingsTab = 'users' | 'ai' | 'ingestion' | 'activity';
 
@@ -471,7 +478,7 @@ function AiSettingsSection() {
       const { data, error } = await supabase
         .from('settings')
         .select(
-          'id, ai_system_prompt, included_services, included_keywords, ai_model, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_daily_cap, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
+          'id, ai_system_prompt, included_services, included_keywords, ai_model, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
         )
         .eq('id', 1)
         .single();
@@ -490,6 +497,20 @@ function AiSettingsSection() {
     },
   });
 
+  const autoRunsQuery = useQuery<AiAutoRun[]>({
+    queryKey: ['ai_auto_runs'],
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('ai_auto_runs')
+        .select('*')
+        .order('started_at', { ascending: false })
+        .limit(10);
+      if (error) throw error;
+      return (data ?? []) as AiAutoRun[];
+    },
+  });
+
   const [prompt, setPrompt] = useState('');
   const [servicesText, setServicesText] = useState('');
   const [keywordsText, setKeywordsText] = useState('');
@@ -497,7 +518,6 @@ function AiSettingsSection() {
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [intervalMinutes, setIntervalMinutes] = useState('5');
   const [batchSize, setBatchSize] = useState('50');
-  const [dailyCap, setDailyCap] = useState('1000');
   const [saving, setSaving] = useState(false);
   const [runningNow, setRunningNow] = useState(false);
 
@@ -510,7 +530,6 @@ function AiSettingsSection() {
       setAutoEnabled(Boolean(settingsQuery.data.ai_auto_enabled));
       setIntervalMinutes(String(settingsQuery.data.ai_auto_interval_minutes ?? 5));
       setBatchSize(String(settingsQuery.data.ai_auto_batch_size ?? 50));
-      setDailyCap(String(settingsQuery.data.ai_auto_daily_cap ?? 1000));
     }
   }, [settingsQuery.data]);
 
@@ -518,17 +537,12 @@ function AiSettingsSection() {
     e.preventDefault();
     const parsedInterval = Number(intervalMinutes);
     const parsedBatch = Number(batchSize);
-    const parsedCap = Number(dailyCap);
     if (!Number.isInteger(parsedInterval) || parsedInterval < 1 || parsedInterval > 60) {
       toast('Interval must be a whole number between 1 and 60 minutes', 'error');
       return;
     }
     if (!Number.isInteger(parsedBatch) || parsedBatch < 10 || parsedBatch > 50) {
       toast('Batch size must be a whole number between 10 and 50 posts', 'error');
-      return;
-    }
-    if (!Number.isInteger(parsedCap) || parsedCap < 0) {
-      toast('Daily cap must be 0 (unlimited) or a positive whole number', 'error');
       return;
     }
 
@@ -552,7 +566,6 @@ function AiSettingsSection() {
         ai_auto_enabled: autoEnabled,
         ai_auto_interval_minutes: parsedInterval,
         ai_auto_batch_size: parsedBatch,
-        ai_auto_daily_cap: parsedCap,
         updated_by: user?.id ?? null,
       })
       .eq('id', 1);
@@ -571,7 +584,6 @@ function AiSettingsSection() {
           ai_auto_enabled: autoEnabled,
           ai_auto_interval_minutes: parsedInterval,
           ai_auto_batch_size: parsedBatch,
-          ai_auto_daily_cap: parsedCap,
         },
       });
     }
@@ -585,6 +597,7 @@ function AiSettingsSection() {
     toast('AI classification settings saved');
     void queryClient.invalidateQueries({ queryKey: ['admin_settings'] });
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+    void queryClient.invalidateQueries({ queryKey: ['ai_auto_runs'] });
     void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
   };
 
@@ -601,14 +614,17 @@ function AiSettingsSection() {
     const res = (data ?? {}) as { fired?: boolean; reason?: string };
     if (!res.fired) {
       toast(res.reason || 'Auto classification skipped', 'error');
+      void queryClient.invalidateQueries({ queryKey: ['ai_auto_runs'] });
       return;
     }
 
     toast('Auto classification run started');
+    void queryClient.invalidateQueries({ queryKey: ['ai_auto_runs'] });
     for (const delay of [1000, 3000, 6000]) {
       window.setTimeout(() => {
         void queryClient.invalidateQueries({ queryKey: ['admin_settings'] });
         void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
+        void queryClient.invalidateQueries({ queryKey: ['ai_auto_runs'] });
         void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
         void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
         void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
@@ -731,7 +747,7 @@ function AiSettingsSection() {
           <span>Enable automatic classification</span>
         </label>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label
               htmlFor="ai-auto-interval"
@@ -767,30 +783,11 @@ function AiSettingsSection() {
               className="font-mono-tabular"
             />
           </div>
-
-          <div>
-            <label
-              htmlFor="ai-auto-cap"
-              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-            >
-              Daily cap (0 = unlimited)
-            </label>
-            <Input
-              id="ai-auto-cap"
-              type="number"
-              min={0}
-              value={dailyCap}
-              onChange={(e) => setDailyCap(e.target.value)}
-              className="font-mono-tabular"
-            />
-          </div>
         </div>
 
         <div className="space-y-1 font-mono-tabular text-[11.5px] text-[var(--muted)]">
           <div>
-            Auto checked today:{' '}
-            {(autoStatusQuery.data?.checked_today ?? 0).toLocaleString()} /{' '}
-            {Number(dailyCap) > 0 ? Number(dailyCap).toLocaleString() : 'unlimited'}
+            Checked today: {(autoStatusQuery.data?.checked_today ?? 0).toLocaleString()}
             {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) > 0 &&
               ` · ${settingsQuery.data?.ai_auto_consecutive_failures} consecutive failure(s)`}
           </div>
@@ -799,6 +796,73 @@ function AiSettingsSection() {
             {settingsQuery.data?.ai_auto_last_run_at
               ? `${formatDateTime(settingsQuery.data.ai_auto_last_run_at)} · ${JSON.stringify(settingsQuery.data.ai_auto_last_result)}`
               : 'Never'}
+          </div>
+        </div>
+
+        <div className="pt-2">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="text-[12px] font-medium text-[var(--muted)]">
+              Recent Auto Runs (last 10)
+            </span>
+            <button
+              type="button"
+              onClick={() => void autoRunsQuery.refetch()}
+              className="text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
+          <div className="overflow-x-auto border-t border-[var(--hairline)]">
+            <table className="w-full border-collapse text-[12px] tabular-nums min-w-[540px]">
+              <thead>
+                <tr className="h-[30px] border-b border-[var(--hairline)] text-left text-[11px] font-medium text-[var(--muted)]">
+                  <th className="px-2">Started</th>
+                  <th className="px-2">Outcome</th>
+                  <th className="px-2">Analyzed / Yes / No</th>
+                  <th className="px-2">Source</th>
+                  <th className="px-2">Error</th>
+                </tr>
+              </thead>
+              <tbody>
+                {autoRunsQuery.isLoading && (
+                  <tr className="h-[32px] border-b border-[var(--hairline)]">
+                    <td colSpan={5} className="px-2 text-[var(--muted)]">
+                      Loading runs...
+                    </td>
+                  </tr>
+                )}
+                {!autoRunsQuery.isLoading && (autoRunsQuery.data?.length ?? 0) === 0 && (
+                  <tr className="h-[32px] border-b border-[var(--hairline)]">
+                    <td colSpan={5} className="px-2 text-[var(--muted)]">
+                      No auto runs recorded yet.
+                    </td>
+                  </tr>
+                )}
+                {(autoRunsQuery.data ?? []).map((run) => (
+                  <tr
+                    key={run.id}
+                    className="h-[32px] border-b border-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                  >
+                    <td className="px-2 font-mono-tabular text-[var(--muted)] whitespace-nowrap">
+                      {formatDateTime(run.started_at)}
+                    </td>
+                    <td className="px-2">
+                      <StatusDot status={run.outcome} />
+                    </td>
+                    <td className="px-2 font-mono-tabular">
+                      {run.analyzed} / {run.yes} / {run.no}
+                    </td>
+                    <td className="px-2 font-mono-tabular text-[var(--muted)]">{run.source}</td>
+                    <td
+                      className="px-2 font-mono-tabular text-[var(--muted)] truncate max-w-[220px]"
+                      title={run.error ?? undefined}
+                    >
+                      {run.error ?? '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1013,6 +1077,7 @@ const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   ai_classification_run: 'Ran AI classification',
   ai_classification_auto_run: 'Auto AI run',
   ai_classification_auto_disabled: 'Auto AI paused (failures)',
+  ai_classification_auto_stale: 'Auto AI timed out (stale)',
   lead_created: 'Created Initial Lead',
   lead_status_changed: 'Changed lead status',
   user_created: 'Created user',
