@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <style>
+    .ink { fill: #1F1B16; }
+    .acc { fill: #C8741A; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #EDE7DF; }
+      .acc { fill: #E0913A; }
+    }
+  </style>
+  <path class="ink" d="M4 4H10V28H4Z" />
+  <path class="ink" d="M14 4H22A6 6 0 0 1 22 16H14V12H22A2 2 0 0 0 22 8H14Z" />
+  <path class="acc" d="M14 20H22L28 28H20Z" />
+</svg>

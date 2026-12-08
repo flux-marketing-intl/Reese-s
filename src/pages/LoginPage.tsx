@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Button, Input } from '../components/ui/Primitives';
+import { LogoLockup } from '../components/brand/Logo';
 
 export function LoginPage() {
   const { user, role, loading, signIn, authError } = useAuth();
@@ -30,8 +31,8 @@ export function LoginPage() {
   return (
     <main className="flex min-h-full w-full items-center justify-center bg-[var(--bg)] px-4 py-8">
       <div className="w-full max-w-[360px]">
-        <h1 className="mb-5 text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
-          Reese&apos;s
+        <h1 className="mb-5 text-[var(--text)]">
+          <LogoLockup size={37} />
         </h1>
 
         <form onSubmit={handleSubmit} className="space-y-3">

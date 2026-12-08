@@ -5,6 +5,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Menu, Moon, Search, Sun, X, ChevronDown, LogOut } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { LogoLockup, LogoMark } from './brand/Logo';
 
 interface TopBarProps {
   onOpenCommandPalette: () => void;
@@ -41,9 +42,11 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
 
           <NavLink
             to="/raw-posts"
-            className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text)] no-underline whitespace-nowrap"
+            aria-label="Reese's"
+            className="inline-flex items-center text-[var(--text)] no-underline whitespace-nowrap"
           >
-            Reese&apos;s
+            <LogoMark size={24} className="md:hidden" />
+            <LogoLockup size={24} className="hidden md:inline-block" />
           </NavLink>
 
           <nav aria-label="Main navigation" className="hidden md:flex items-center gap-1 h-[44px]">
@@ -158,7 +161,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
           >
             <div>
               <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-                <span className="text-[14px] font-semibold text-[var(--text)]">Reese&apos;s</span>
+                <LogoLockup size={22} className="text-[var(--text)]" />
                 <Dialog.Close asChild>
                   <button
                     type="button"
