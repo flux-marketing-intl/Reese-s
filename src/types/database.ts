@@ -77,6 +77,7 @@ export interface RawPost {
   area: string;
   post_text: string;
   post_link: string;
+  post_images: string[];
   canonical_post_id: string | null;
   canonical_post_link: string | null;
   status: RawPostStatus;

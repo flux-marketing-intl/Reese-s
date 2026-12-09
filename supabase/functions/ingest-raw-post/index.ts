@@ -52,6 +52,29 @@ function parseIsoOrNull(val: unknown): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+function normalizeImageList(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of val) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const href = parsed.toString();
+      if (!seen.has(href)) {
+        seen.add(href);
+        out.push(href);
+      }
+    } catch {
+      // Ignore malformed image URL
+    }
+  }
+  return out;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -67,7 +90,8 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'Server environment is missing Supabase credentials' }, 500);
   }
 
-  const providedKey = (req.headers.get('x-api-key') ?? '').trim();
+  const rawAuth = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  const providedKey = ((req.headers.get('x-api-key') ?? '').trim() || rawAuth).trim();
   if (!providedKey) {
     return json({ error: 'Missing x-api-key header' }, 401);
   }
@@ -98,6 +122,16 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'Invalid JSON payload' }, 400);
   }
 
+  // Allow M&M's extension "Test connection" probe without inserting a post row
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    (payload as Record<string, unknown>).test === true
+  ) {
+    return json({ ok: true, test: true, message: 'Test connection succeeded (not stored)' });
+  }
+
   const rawItems: Record<string, unknown>[] = Array.isArray(payload)
     ? payload
     : payload && typeof payload === 'object' && Array.isArray((payload as Record<string, unknown>).posts)
@@ -118,13 +152,15 @@ Deno.serve(async (req: Request) => {
 
   const rows = [];
   for (const item of rawItems) {
-    const postText = String(item.post_text ?? '').trim();
-    const postLink = String(item.post_link ?? '').trim();
+    const postText = String(item.post_text ?? item.postText ?? '').trim();
+    const postLink = String(item.post_link ?? item.postLink ?? '').trim();
     if (!postText || !postLink) {
       return json({ error: 'Each post requires non-empty post_text and post_link' }, 400);
     }
 
-    const rawKeyword = String(item.included_keyword ?? '').trim();
+    const rawKeyword = String(
+      item.included_keyword ?? item.includedKeyword ?? item.matchedKeywords ?? '',
+    ).trim();
     const computedKeyword = rawKeyword || matchKeyword(postText, keywords);
 
     rows.push({
@@ -132,13 +168,14 @@ Deno.serve(async (req: Request) => {
       area: String(item.area ?? '').trim(),
       post_text: postText,
       post_link: postLink,
+      post_images: normalizeImageList(item.post_images ?? item.postImages),
       status: 'New',
       section: 'All Posts',
-      posted_at: parseIsoOrNull(item.posted_at),
-      captured_at: parseIsoOrNull(item.captured_at) ?? nowIso,
+      posted_at: parseIsoOrNull(item.posted_at ?? item.postedAt),
+      captured_at: parseIsoOrNull(item.captured_at ?? item.capturedAt) ?? nowIso,
       included_keyword: computedKeyword,
-      account: String(item.account ?? '').trim(),
-      account_area: String(item.account_area ?? '').trim(),
+      account: String(item.account ?? item.accountUsed ?? '').trim(),
+      account_area: String(item.account_area ?? item.accountArea ?? '').trim(),
     });
   }
 

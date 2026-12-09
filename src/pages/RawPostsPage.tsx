@@ -55,6 +55,7 @@ const COLUMN_OPTIONS = [
   { id: 'included_keyword', label: 'Included Keyword' },
   { id: 'account', label: 'Account' },
   { id: 'account_area', label: 'Account Area' },
+  { id: 'post_images', label: 'Pictures' },
   { id: 'section_changed_by_name', label: 'Moved By' },
   { id: 'section_changed_at', label: 'Moved At' },
 ];
@@ -702,6 +703,32 @@ export function RawPostsPage() {
         cell: ({ row }) => <TruncatedCell text={row.original.account_area} />,
       },
       {
+        id: 'post_images',
+        accessorKey: 'post_images',
+        header: 'Pictures',
+        size: 95,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const count = row.original.post_images?.length ?? 0;
+          if (count === 0) {
+            return <span className="font-mono-tabular text-[12px] text-[var(--muted)]">—</span>;
+          }
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveRowId(row.original.id);
+                setDrawerPost(row.original);
+              }}
+              className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              {count} {count === 1 ? 'photo' : 'photos'}
+            </button>
+          );
+        },
+      },
+      {
         id: 'section_changed_by_name',
         accessorKey: 'section_changed_by_name',
         header: 'Moved By',
@@ -1247,6 +1274,11 @@ export function RawPostsPage() {
                 {post.included_keyword && (
                   <span className="font-mono-tabular shrink-0">{post.included_keyword}</span>
                 )}
+                {(post.post_images?.length ?? 0) > 0 && (
+                  <span className="font-mono-tabular shrink-0">
+                    {post.post_images.length} {post.post_images.length === 1 ? 'photo' : 'photos'}
+                  </span>
+                )}
                 <span className="font-mono-tabular ml-auto shrink-0">
                   {formatDateTime(post.captured_at)}
                 </span>
@@ -1360,6 +1392,61 @@ export function RawPostsPage() {
               <div className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-3 text-[13px] leading-relaxed whitespace-pre-wrap">
                 {drawerPost.post_text}
               </div>
+            </div>
+
+            {/* Pictures */}
+            <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+              <div className="text-[11px] font-medium text-[var(--muted)]">
+                Pictures ({drawerPost.post_images?.length ?? 0})
+              </div>
+              {(drawerPost.post_images?.length ?? 0) === 0 ? (
+                <div className="text-[12px] text-[var(--muted)]">No pictures attached.</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {drawerPost.post_images.map((imgUrl, idx) => (
+                      <a
+                        key={imgUrl}
+                        href={imgUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block h-20 w-20 overflow-hidden rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)]"
+                        title={imgUrl}
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={`Post attachment ${idx + 1}`}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                  <ul className="space-y-1">
+                    {drawerPost.post_images.map((imgUrl) => (
+                      <li key={imgUrl} className="flex items-center justify-between gap-2 min-w-0">
+                        <a
+                          href={imgUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-mono-tabular text-[11.5px] text-[var(--accent)] hover:underline truncate"
+                          title={imgUrl}
+                        >
+                          {formatShortUrl(imgUrl)}
+                        </a>
+                        <button
+                          type="button"
+                          aria-label="Copy image URL"
+                          onClick={() => void copyText(imgUrl, 'Image URL')}
+                          className="shrink-0 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                        >
+                          <Copy size={12} strokeWidth={1.5} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
 
             {/* Metadata Grid */}

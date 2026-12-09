@@ -907,6 +907,7 @@ function IngestionSection() {
           post_text:
             'AC unit is blowing warm air even with the thermostat set to 68. Anyone have an honest HVAC tech available this afternoon?',
           post_link: 'https://nextdoor.com/p/example-post-1042',
+          post_images: ['https://us1-photo.nextdoor.com/post_photos/example.png'],
           posted_at: '2026-12-06T18:15:00Z',
           captured_at: '2026-12-06T18:22:10Z',
           included_keyword: 'hvac',
