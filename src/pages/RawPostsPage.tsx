@@ -49,13 +49,13 @@ const COLUMN_OPTIONS = [
   { id: 'area', label: 'Area' },
   { id: 'post_text', label: 'Post Text' },
   { id: 'post_link', label: 'Post Link' },
+  { id: 'post_images', label: 'Pictures' },
   { id: 'status', label: 'Status' },
   { id: 'posted_at', label: 'Posted D&T' },
   { id: 'captured_at', label: 'Captured D&T' },
   { id: 'included_keyword', label: 'Included Keyword' },
   { id: 'account', label: 'Account' },
   { id: 'account_area', label: 'Account Area' },
-  { id: 'post_images', label: 'Pictures' },
   { id: 'section_changed_by_name', label: 'Moved By' },
   { id: 'section_changed_at', label: 'Moved At' },
 ];
@@ -653,6 +653,32 @@ export function RawPostsPage() {
         ),
       },
       {
+        id: 'post_images',
+        accessorKey: 'post_images',
+        header: 'Pictures',
+        size: 95,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const count = row.original.post_images?.length ?? 0;
+          if (count === 0) {
+            return <span className="font-mono-tabular text-[12px] text-[var(--muted)]">—</span>;
+          }
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveRowId(row.original.id);
+                setDrawerPost(row.original);
+              }}
+              className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              {count} {count === 1 ? 'photo' : 'photos'}
+            </button>
+          );
+        },
+      },
+      {
         id: 'status',
         accessorKey: 'status',
         header: 'Status',
@@ -701,32 +727,6 @@ export function RawPostsPage() {
         header: 'Account Area',
         size: 125,
         cell: ({ row }) => <TruncatedCell text={row.original.account_area} />,
-      },
-      {
-        id: 'post_images',
-        accessorKey: 'post_images',
-        header: 'Pictures',
-        size: 95,
-        enableSorting: false,
-        cell: ({ row }) => {
-          const count = row.original.post_images?.length ?? 0;
-          if (count === 0) {
-            return <span className="font-mono-tabular text-[12px] text-[var(--muted)]">—</span>;
-          }
-          return (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveRowId(row.original.id);
-                setDrawerPost(row.original);
-              }}
-              className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
-            >
-              {count} {count === 1 ? 'photo' : 'photos'}
-            </button>
-          );
-        },
       },
       {
         id: 'section_changed_by_name',
