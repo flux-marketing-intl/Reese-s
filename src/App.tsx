@@ -6,10 +6,19 @@ import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AppShell, AdminRoute } from './components/AppShell';
 import { LoginPage } from './pages/LoginPage';
-import { RawPostsPage } from './pages/RawPostsPage';
-import { InitialLeadsPage } from './pages/InitialLeadsPage';
-import { TechniciansPage } from './pages/TechniciansPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const RawPostsPage = lazy(() =>
+  import('./pages/RawPostsPage').then((m) => ({ default: m.RawPostsPage })),
+);
+const InitialLeadsPage = lazy(() =>
+  import('./pages/InitialLeadsPage').then((m) => ({ default: m.InitialLeadsPage })),
+);
+const TechniciansPage = lazy(() =>
+  import('./pages/TechniciansPage').then((m) => ({ default: m.TechniciansPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 
 const DevLogoOptionsPage = import.meta.env.DEV
   ? lazy(() => import('./pages/DevLogoOptionsPage'))
@@ -18,7 +27,8 @@ const DevLogoOptionsPage = import.meta.env.DEV
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 15_000,
+      staleTime: 30_000,
+      gcTime: 10 * 60_000,
       retry: 1,
       refetchOnWindowFocus: false,
     },
@@ -63,14 +73,37 @@ export function App() {
                 )}
                 <Route element={<AppShell />}>
                   <Route index element={<Navigate to="/raw-posts" replace />} />
-                  <Route path="/raw-posts" element={<RawPostsPage />} />
-                  <Route path="/initial-leads" element={<InitialLeadsPage />} />
-                  <Route path="/technicians" element={<TechniciansPage />} />
+                  <Route
+                    path="/raw-posts"
+                    element={
+                      <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                        <RawPostsPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/initial-leads"
+                    element={
+                      <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                        <InitialLeadsPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/technicians"
+                    element={
+                      <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                        <TechniciansPage />
+                      </Suspense>
+                    }
+                  />
                   <Route
                     path="/settings"
                     element={
                       <AdminRoute>
-                        <SettingsPage />
+                        <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                          <SettingsPage />
+                        </Suspense>
                       </AdminRoute>
                     }
                   />

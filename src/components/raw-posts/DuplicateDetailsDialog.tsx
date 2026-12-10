@@ -8,6 +8,7 @@ import { useToast } from '../../contexts/ToastContext';
 import type {
   DuplicateMatchType,
   DuplicateOriginalDetails,
+  DuplicateSnapshot,
   RawPost,
 } from '../../types/database';
 import { Button } from '../ui/Primitives';
@@ -39,22 +40,40 @@ export function DuplicateDetailsDialog({
   const { toast } = useToast();
   const [submitting, setSubmitting] = useState(false);
 
-  const detailsQuery = useQuery<DuplicateOriginalDetails | null>({
+  const detailsQuery = useQuery<
+    (DuplicateOriginalDetails & { snapshot?: DuplicateSnapshot | null }) | null
+  >({
     queryKey: ['duplicate_original_details', post?.id, post?.duplicate_of_post_id],
     enabled: open && Boolean(post),
     queryFn: async () => {
-      if (!post?.duplicate_of_post_id) return { original: null, linked_lead: null };
-      const { data, error } = await supabase.rpc('get_duplicate_original_details', {
-        p_original_post_id: post.duplicate_of_post_id,
-      });
-      if (error) throw error;
-      return (data as DuplicateOriginalDetails | null) ?? { original: null, linked_lead: null };
+      if (!post) return null;
+      let details: DuplicateOriginalDetails = { original: null, linked_lead: null };
+      if (post.duplicate_of_post_id) {
+        const { data, error } = await supabase.rpc('get_duplicate_original_details', {
+          p_original_post_id: post.duplicate_of_post_id,
+        });
+        if (error) throw error;
+        if (data) details = data as DuplicateOriginalDetails;
+      }
+
+      // Lazy-load heavy duplicate_snapshot only when the live original was deleted
+      let fetchedSnapshot = post.duplicate_snapshot ?? null;
+      if (!details.original && !fetchedSnapshot) {
+        const { data: snapRow } = await supabase
+          .from('raw_posts')
+          .select('duplicate_snapshot')
+          .eq('id', post.id)
+          .maybeSingle();
+        fetchedSnapshot = (snapRow?.duplicate_snapshot as DuplicateSnapshot | null) ?? null;
+      }
+
+      return { ...details, snapshot: fetchedSnapshot };
     },
   });
 
   const liveOriginal = detailsQuery.data?.original ?? null;
   const linkedLead = detailsQuery.data?.linked_lead ?? null;
-  const snapshot = post?.duplicate_snapshot ?? null;
+  const snapshot = detailsQuery.data?.snapshot ?? post?.duplicate_snapshot ?? null;
   const origDisplay = liveOriginal ?? snapshot;
   const originalDeleted = Boolean(post && !detailsQuery.isLoading && !liveOriginal);
 

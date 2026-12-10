@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
@@ -194,7 +194,8 @@ export function RawPostsPage() {
   // Server-side Auto AI status RPC
   const autoStatusQuery = useQuery<AiAutoStatus>({
     queryKey: ['ai_auto_status'],
-    refetchInterval: 60_000,
+    refetchInterval: 120_000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_ai_auto_status');
       if (error) throw error;
@@ -202,13 +203,14 @@ export function RawPostsPage() {
     },
   });
 
-  // Filter options RPC
+  // Filter options RPC (cached longer to avoid scanning all distinct values frequently)
   const filterOptionsQuery = useQuery<{
     areas: string[];
     keywords: string[];
     accounts: string[];
   }>({
     queryKey: ['raw_posts_filter_options'],
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_raw_post_filter_options');
       if (error) throw error;
@@ -222,9 +224,12 @@ export function RawPostsPage() {
 
   const isDefaultSort =
     sorting.length === 1 && sorting[0].id === 'captured_at' && sorting[0].desc === true;
+  const needsExactCount = Boolean(
+    statusFilter || areaFilter || keywordFilter || accountFilter || dateFrom || dateTo || debouncedSearch,
+  );
 
-  // Main paginated query
-  const postsQuery = useQuery<{ rows: RawPost[]; total: number }>({
+  // Main paginated query (explicit lean columns; heavy duplicate_snapshot is fetched on demand in DuplicateDetailsDialog)
+  const postsQuery = useQuery<{ rows: RawPost[]; total: number | null }>({
     queryKey: [
       'raw_posts_list',
       activeSection,
@@ -238,8 +243,13 @@ export function RawPostsPage() {
       page,
       sorting,
     ],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      let query = supabase.from('raw_posts').select('*', { count: 'exact' });
+      const columns =
+        'id, name, area, post_text, post_link, post_images, canonical_post_id, canonical_post_link, status, section, posted_at, captured_at, included_keyword, account, account_area, ai_classified_at, duplicate_detected, duplicate_match_type, duplicate_reason, duplicate_of_post_id, section_changed_by, section_changed_by_name, section_changed_at, previous_section, created_at, updated_at';
+      let query = supabase
+        .from('raw_posts')
+        .select(columns, needsExactCount ? { count: 'exact' } : undefined);
 
       if (activeSection !== 'All Posts') {
         query = query.eq('section', activeSection);
@@ -299,7 +309,7 @@ export function RawPostsPage() {
         }));
       }
 
-      return { rows, total: count ?? 0 };
+      return { rows, total: needsExactCount ? (count ?? 0) : null };
     },
   });
 
@@ -769,7 +779,9 @@ export function RawPostsPage() {
   const pendingCount = pendingCountQuery.data;
   const autoStatus = autoStatusQuery.data;
   const rows = postsQuery.data?.rows ?? [];
-  const totalRows = postsQuery.data?.total ?? 0;
+  const totalRows = needsExactCount
+    ? (postsQuery.data?.total ?? 0)
+    : (summary?.sections?.[activeSection] ?? postsQuery.data?.total ?? rows.length);
 
   return (
     <div className="flex flex-1 flex-col min-h-0">

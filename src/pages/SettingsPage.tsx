@@ -490,6 +490,7 @@ function AiSettingsSection() {
   const autoStatusQuery = useQuery<AiAutoStatus>({
     queryKey: ['ai_auto_status'],
     refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_ai_auto_status');
       if (error) throw error;
@@ -500,6 +501,7 @@ function AiSettingsSection() {
   const autoRunsQuery = useQuery<AiAutoRun[]>({
     queryKey: ['ai_auto_runs'],
     refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       const { data, error } = await supabase
         .from('ai_auto_runs')

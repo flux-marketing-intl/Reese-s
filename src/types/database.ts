@@ -91,9 +91,9 @@ export interface RawPost {
   duplicate_detected: boolean;
   duplicate_match_type: DuplicateMatchType | null;
   duplicate_reason: string | null;
-  duplicate_key: string | null;
+  duplicate_key?: string | null;
   duplicate_of_post_id: number | null;
-  duplicate_snapshot: DuplicateSnapshot | null;
+  duplicate_snapshot?: DuplicateSnapshot | null;
   section_changed_by: string | null;
   section_changed_by_name: string | null;
   section_changed_at: string | null;

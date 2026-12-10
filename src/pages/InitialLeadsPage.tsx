@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
@@ -123,10 +123,15 @@ export function InitialLeadsPage() {
     },
   });
 
-  const leadsQuery = useQuery<{ rows: InitialLead[]; total: number }>({
+  const needsExactCount = Boolean(debouncedSearch);
+
+  const leadsQuery = useQuery<{ rows: InitialLead[]; total: number | null }>({
     queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      let query = supabase.from('initial_leads').select('*', { count: 'exact' });
+      let query = supabase
+        .from('initial_leads')
+        .select('*', needsExactCount ? { count: 'exact' } : undefined);
 
       if (statusFilter !== 'All') {
         query = query.eq('lead_status', statusFilter);
@@ -149,7 +154,10 @@ export function InitialLeadsPage() {
 
       const { data, count, error } = await query;
       if (error) throw error;
-      return { rows: (data ?? []) as InitialLead[], total: count ?? 0 };
+      return {
+        rows: (data ?? []) as InitialLead[],
+        total: needsExactCount ? (count ?? 0) : null,
+      };
     },
   });
 
@@ -538,7 +546,9 @@ export function InitialLeadsPage() {
 
   const counts = countsQuery.data;
   const rows = leadsQuery.data?.rows ?? [];
-  const totalRows = leadsQuery.data?.total ?? 0;
+  const totalRows = needsExactCount
+    ? (leadsQuery.data?.total ?? 0)
+    : (counts?.[statusFilter] ?? leadsQuery.data?.total ?? rows.length);
 
   return (
     <div className="flex flex-1 flex-col min-h-0">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
@@ -153,6 +153,7 @@ export function TechniciansPage() {
 
   const filterOptionsQuery = useQuery<{ areas: string[]; services: string[] }>({
     queryKey: ['technicians_filter_options'],
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_technician_filter_options');
       if (error) throw error;
@@ -162,6 +163,7 @@ export function TechniciansPage() {
 
   const techsQuery = useQuery<{ rows: Technician[]; total: number }>({
     queryKey: ['technicians_list', debouncedSearch, areaFilter, serviceFilter, page, sorting],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       let query = supabase.from('technicians').select('*', { count: 'exact' });
 
