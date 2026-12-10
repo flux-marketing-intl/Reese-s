@@ -10,6 +10,7 @@ import {
   Copy,
   ExternalLink,
   Filter,
+  FolderInput,
   Rows3,
   Search,
   Sparkles,
@@ -113,6 +114,7 @@ export function RawPostsPage() {
   const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
   const [classifying, setClassifying] = useState(false);
   const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
+  const [movingWrongPosts, setMovingWrongPosts] = useState(false);
   const throttledInvalidate = useThrottledInvalidate(queryClient, 2500);
   const drawerPostIdRef = useRef<number | null>(null);
   drawerPostIdRef.current = drawerPost?.id ?? null;
@@ -467,6 +469,35 @@ export function RawPostsPage() {
     toast(`Moved ${ids.length} ${ids.length === 1 ? 'post' : 'posts'} to ${targetSection}`);
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+  };
+
+  const handleMoveWrongPosts = async () => {
+    if (movingWrongPosts) return;
+    setMovingWrongPosts(true);
+    const { data, error } = await supabase.rpc('move_not_a_lead_to_wrong_posts');
+    setMovingWrongPosts(false);
+
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    const moved = Number(data ?? 0);
+    if (moved === 0) {
+      toast('No "Not a lead" posts to move');
+      return;
+    }
+
+    if (drawerPost?.status === 'Not a lead') {
+      setDrawerPost({ ...drawerPost, section: 'Wrong Posts' });
+    }
+    setSelectedIds(new Set());
+    toast(`Moved ${moved} ${moved === 1 ? 'post' : 'posts'} to Wrong Posts`);
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
     void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
   };
@@ -1137,6 +1168,17 @@ export function RawPostsPage() {
                 )}
               </Button>
 
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={movingWrongPosts}
+                onClick={() => void handleMoveWrongPosts()}
+                title="Move all posts with status 'Not a lead' to Wrong Posts"
+              >
+                <FolderInput size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                <span>{movingWrongPosts ? 'Moving…' : 'Move Wrong posts'}</span>
+              </Button>
+
               {/* Active Filter Chips */}
               {statusFilter && (
                 <button
@@ -1334,6 +1376,14 @@ export function RawPostsPage() {
                   Duplicate details
                 </Button>
               )}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={drawerPost.section === 'Number Not Found'}
+                onClick={() => void handleMoveToSection([drawerPost.id], 'Number Not Found')}
+              >
+                <span>Number Not Found</span>
+              </Button>
               <Button
                 size="sm"
                 variant="primary"
@@ -1597,6 +1647,9 @@ export function RawPostsPage() {
         open={Boolean(convertPost)}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setConvertPost(null);
+        }}
+        onNumberNotFound={async (p) => {
+          await handleMoveToSection([p.id], 'Number Not Found');
         }}
         onConverted={() => {
           void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });

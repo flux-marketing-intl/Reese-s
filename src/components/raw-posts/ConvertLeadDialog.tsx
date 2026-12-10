@@ -19,6 +19,7 @@ interface ConvertLeadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConverted: () => void;
+  onNumberNotFound?: (post: RawPost) => Promise<void> | void;
 }
 
 export function ConvertLeadDialog({
@@ -26,6 +27,7 @@ export function ConvertLeadDialog({
   open,
   onOpenChange,
   onConverted,
+  onNumberNotFound,
 }: ConvertLeadDialogProps) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -124,6 +126,30 @@ export function ConvertLeadDialog({
     toast(markAsDuplicate ? 'Marked as Duplicate lead' : 'Converted to Initial Lead');
     onOpenChange(false);
     onConverted();
+  };
+
+  const handleNumberNotFound = async () => {
+    if (!post || submitting) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (onNumberNotFound) {
+        await onNumberNotFound(post);
+      } else {
+        const { error: moveErr } = await supabase
+          .from('raw_posts')
+          .update({ section: 'Number Not Found' })
+          .eq('id', post.id);
+        if (moveErr) throw moveErr;
+        toast('Moved post to Number Not Found');
+        onConverted();
+      }
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to move post');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -269,30 +295,40 @@ export function ConvertLeadDialog({
             )}
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-[var(--hairline)]">
-            <Dialog.Close asChild>
-              <Button type="button" variant="secondary">
-                Cancel
-              </Button>
-            </Dialog.Close>
-            {duplicateMatch && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={submitting}
-                onClick={() => void handleSave(true)}
-              >
-                Mark as Duplicate
-              </Button>
-            )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--hairline)]">
             <Button
               type="button"
-              variant="primary"
-              disabled={submitting}
-              onClick={() => void handleSave(false)}
+              variant="secondary"
+              disabled={submitting || post?.section === 'Number Not Found'}
+              onClick={() => void handleNumberNotFound()}
             >
-              {submitting ? 'Saving...' : duplicateMatch ? 'Create anyway' : 'Create Initial Lead'}
+              Number Not Found
             </Button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Dialog.Close asChild>
+                <Button type="button" variant="secondary">
+                  Cancel
+                </Button>
+              </Dialog.Close>
+              {duplicateMatch && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={submitting}
+                  onClick={() => void handleSave(true)}
+                >
+                  Mark as Duplicate
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="primary"
+                disabled={submitting}
+                onClick={() => void handleSave(false)}
+              >
+                {submitting ? 'Saving...' : duplicateMatch ? 'Create anyway' : 'Create Initial Lead'}
+              </Button>
+            </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
