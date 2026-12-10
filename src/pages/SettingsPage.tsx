@@ -478,7 +478,7 @@ function AiSettingsSection() {
       const { data, error } = await supabase
         .from('settings')
         .select(
-          'id, ai_system_prompt, included_keywords, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
+          'id, ai_system_prompt, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
         )
         .eq('id', 1)
         .single();
@@ -514,7 +514,6 @@ function AiSettingsSection() {
   });
 
   const [prompt, setPrompt] = useState('');
-  const [keywordsText, setKeywordsText] = useState('');
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [intervalMinutes, setIntervalMinutes] = useState('5');
   const [batchSize, setBatchSize] = useState('50');
@@ -524,7 +523,6 @@ function AiSettingsSection() {
   useEffect(() => {
     if (settingsQuery.data) {
       setPrompt(settingsQuery.data.ai_system_prompt);
-      setKeywordsText((settingsQuery.data.included_keywords ?? []).join(', '));
       setAutoEnabled(Boolean(settingsQuery.data.ai_auto_enabled));
       setIntervalMinutes(String(settingsQuery.data.ai_auto_interval_minutes ?? 5));
       setBatchSize(String(settingsQuery.data.ai_auto_batch_size ?? 50));
@@ -544,17 +542,11 @@ function AiSettingsSection() {
       return;
     }
 
-    const keywords = keywordsText
-      .split(/\r?\n|,/)
-      .map((k) => k.trim())
-      .filter(Boolean);
-
     setSaving(true);
     const { error } = await supabase
       .from('settings')
       .update({
         ai_system_prompt: prompt.trim(),
-        included_keywords: keywords,
         ai_auto_enabled: autoEnabled,
         ai_auto_interval_minutes: parsedInterval,
         ai_auto_batch_size: parsedBatch,
@@ -570,7 +562,6 @@ function AiSettingsSection() {
         entity_type: 'settings',
         entity_id: '1',
         details: {
-          keywords_count: keywords.length,
           ai_auto_enabled: autoEnabled,
           ai_auto_interval_minutes: parsedInterval,
           ai_auto_batch_size: parsedBatch,
@@ -631,7 +622,7 @@ function AiSettingsSection() {
       <div>
         <h2 className="text-[14px] font-semibold text-[var(--text)]">AI Classification</h2>
         <p className="text-[12px] text-[var(--muted)]">
-          Prompt and keyword matcher fallback configuration.
+          System prompt and automatic classification schedule.
         </p>
       </div>
 
@@ -644,22 +635,6 @@ function AiSettingsSection() {
           rows={10}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-        />
-      </div>
-
-      <div>
-        <label
-          htmlFor="included-keywords"
-          className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-        >
-          Included Keywords (comma-separated, used if extension sends empty keyword)
-        </label>
-        <Textarea
-          id="included-keywords"
-          rows={4}
-          value={keywordsText}
-          onChange={(e) => setKeywordsText(e.target.value)}
-          className="font-mono-tabular text-[12px]"
         />
       </div>
 
