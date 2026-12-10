@@ -478,7 +478,7 @@ function AiSettingsSection() {
       const { data, error } = await supabase
         .from('settings')
         .select(
-          'id, ai_system_prompt, included_services, included_keywords, ai_model, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
+          'id, ai_system_prompt, included_keywords, ai_auto_enabled, ai_auto_interval_minutes, ai_auto_batch_size, ai_auto_last_run_at, ai_auto_last_result, ai_auto_consecutive_failures, ai_auto_disabled_reason, ingest_api_key_preview, updated_at, updated_by',
         )
         .eq('id', 1)
         .single();
@@ -514,9 +514,7 @@ function AiSettingsSection() {
   });
 
   const [prompt, setPrompt] = useState('');
-  const [servicesText, setServicesText] = useState('');
   const [keywordsText, setKeywordsText] = useState('');
-  const [model, setModel] = useState('gpt-4o-mini');
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [intervalMinutes, setIntervalMinutes] = useState('5');
   const [batchSize, setBatchSize] = useState('50');
@@ -526,9 +524,7 @@ function AiSettingsSection() {
   useEffect(() => {
     if (settingsQuery.data) {
       setPrompt(settingsQuery.data.ai_system_prompt);
-      setServicesText((settingsQuery.data.included_services ?? []).join('\n'));
       setKeywordsText((settingsQuery.data.included_keywords ?? []).join(', '));
-      setModel(settingsQuery.data.ai_model || 'gpt-4o-mini');
       setAutoEnabled(Boolean(settingsQuery.data.ai_auto_enabled));
       setIntervalMinutes(String(settingsQuery.data.ai_auto_interval_minutes ?? 5));
       setBatchSize(String(settingsQuery.data.ai_auto_batch_size ?? 50));
@@ -548,10 +544,6 @@ function AiSettingsSection() {
       return;
     }
 
-    const services = servicesText
-      .split(/\r?\n|,/)
-      .map((s) => s.trim())
-      .filter(Boolean);
     const keywords = keywordsText
       .split(/\r?\n|,/)
       .map((k) => k.trim())
@@ -562,9 +554,7 @@ function AiSettingsSection() {
       .from('settings')
       .update({
         ai_system_prompt: prompt.trim(),
-        included_services: services,
         included_keywords: keywords,
-        ai_model: model.trim() || 'gpt-4o-mini',
         ai_auto_enabled: autoEnabled,
         ai_auto_interval_minutes: parsedInterval,
         ai_auto_batch_size: parsedBatch,
@@ -580,8 +570,6 @@ function AiSettingsSection() {
         entity_type: 'settings',
         entity_id: '1',
         details: {
-          model: model.trim(),
-          services_count: services.length,
           keywords_count: keywords.length,
           ai_auto_enabled: autoEnabled,
           ai_auto_interval_minutes: parsedInterval,
@@ -643,21 +631,8 @@ function AiSettingsSection() {
       <div>
         <h2 className="text-[14px] font-semibold text-[var(--text)]">AI Classification</h2>
         <p className="text-[12px] text-[var(--muted)]">
-          Prompt, service scope, keyword matcher fallback, and OpenAI model configuration.
+          Prompt and keyword matcher fallback configuration.
         </p>
-      </div>
-
-      <div>
-        <label htmlFor="ai-model" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-          Model Name
-        </label>
-        <Input
-          id="ai-model"
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-          className="max-w-xs font-mono-tabular"
-          placeholder="gpt-4o-mini"
-        />
       </div>
 
       <div>
@@ -666,43 +641,26 @@ function AiSettingsSection() {
         </label>
         <Textarea
           id="ai-prompt"
-          rows={6}
+          rows={10}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
-          <label
-            htmlFor="included-services"
-            className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-          >
-            Included Services (one per line or comma-separated)
-          </label>
-          <Textarea
-            id="included-services"
-            rows={7}
-            value={servicesText}
-            onChange={(e) => setServicesText(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="included-keywords"
-            className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-          >
-            Included Keywords (comma-separated, used if extension sends empty keyword)
-          </label>
-          <Textarea
-            id="included-keywords"
-            rows={7}
-            value={keywordsText}
-            onChange={(e) => setKeywordsText(e.target.value)}
-            className="font-mono-tabular text-[12px]"
-          />
-        </div>
+      <div>
+        <label
+          htmlFor="included-keywords"
+          className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+        >
+          Included Keywords (comma-separated, used if extension sends empty keyword)
+        </label>
+        <Textarea
+          id="included-keywords"
+          rows={4}
+          value={keywordsText}
+          onChange={(e) => setKeywordsText(e.target.value)}
+          className="font-mono-tabular text-[12px]"
+        />
       </div>
 
       <div className="pt-4 border-t border-[var(--hairline)] space-y-3">

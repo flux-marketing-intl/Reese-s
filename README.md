@@ -64,6 +64,8 @@ supabase functions deploy classify-raw-posts
 supabase functions deploy classify-raw-posts-auto --no-verify-jwt
 ```
 
+> Redeploy `classify-raw-posts` and `classify-raw-posts-auto` after modifying `supabase/functions/_shared/ai-classifier.ts`.
+
 ### Server-side Auto AI Setup (`pg_cron` + `pg_net`)
 
 1. Ensure the `pg_cron` and `pg_net` Postgres extensions are enabled (`20261208010000_ai_check_and_auto_mode.sql` enables them).
