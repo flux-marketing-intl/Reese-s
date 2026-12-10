@@ -82,12 +82,14 @@ Deno.serve(async (req: Request) => {
       if ((activeRuns ?? 0) > 0) {
         return jsonResponse({ ok: true, skipped_reason: 'overlap_active_run' });
       }
+      const threeDaysAgoIso = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
       const { count: pendingCount } = await db
         .from('raw_posts')
         .select('*', { count: 'exact', head: true })
         .eq('status', 'New')
         .eq('duplicate_detected', false)
-        .neq('section', 'Duplicate');
+        .eq('section', 'All Posts')
+        .gte('captured_at', threeDaysAgoIso);
       if ((pendingCount ?? 0) === 0) {
         return jsonResponse({ ok: true, skipped_reason: 'no_pending_posts' });
       }
@@ -109,6 +111,7 @@ Deno.serve(async (req: Request) => {
       filters: {},
       claimedBy: null,
       claimSource: 'auto',
+      maxAgeDays: 3,
     });
 
     analyzed = result.analyzed;

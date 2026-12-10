@@ -249,6 +249,7 @@ export async function runAiClassificationEngine(
     filters?: Record<string, unknown>;
     claimedBy: string | null;
     claimSource: 'user' | 'auto';
+    maxAgeDays?: number | null;
   },
 ): Promise<EngineResult> {
   const { data: sr, error: se } = await db
@@ -272,6 +273,7 @@ export async function runAiClassificationEngine(
       p_limit: Math.max(1, Math.min(opts.limit ?? 50, 50)),
       p_section: opts.section ?? 'All Posts',
       p_filters: opts.filters ?? {},
+      p_max_age_days: opts.maxAgeDays ?? null,
     });
     if (error) throw new Error(error.message);
     claimedPosts = (data ?? []) as RawPostRow[];
