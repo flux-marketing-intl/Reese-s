@@ -27,6 +27,7 @@ import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { StatusDot } from '../components/ui/StatusDot';
 import { NewLeadDialog } from '../components/leads/NewLeadDialog';
+import { QuickChatButton } from '../components/chat/QuickChatButton';
 import {
   LEAD_STATUSES,
   type InitialLead,
@@ -427,14 +428,17 @@ export function InitialLeadsPage() {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                aria-label="Copy phone number"
-                onClick={() => void copyText(row.original.phone_number, 'Phone number')}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
-              >
-                <Copy size={13} strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <QuickChatButton phone={row.original.phone_number} name={row.original.cust_name} />
+                <button
+                  type="button"
+                  aria-label="Copy phone number"
+                  onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+                >
+                  <Copy size={13} strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
           );
         },
@@ -797,6 +801,15 @@ export function InitialLeadsPage() {
                     >
                       <Copy size={13} strokeWidth={1.5} />
                     </button>
+                    <QuickChatButton phone={drawerLead.phone_number} name={drawerLead.cust_name} />
+                    {(drawerLead.extra_phones ?? []).map((extra, i) => (
+                      <QuickChatButton
+                        key={`${extra}-${i}`}
+                        phone={extra}
+                        name={`${drawerLead.cust_name} (extra ${i + 1})`}
+                        showTime={false}
+                      />
+                    ))}
                   </div>
                 </div>
 

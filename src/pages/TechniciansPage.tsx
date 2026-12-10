@@ -22,6 +22,7 @@ import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
 import { DetailDrawer } from '../components/grid/DetailDrawer';
+import { QuickChatButton } from '../components/chat/QuickChatButton';
 import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Textarea } from '../components/ui/Primitives';
@@ -359,14 +360,20 @@ export function TechniciansPage() {
               {row.original.phone_number || '—'}
             </span>
             {row.original.phone_number && (
-              <button
-                type="button"
-                aria-label="Copy phone number"
-                onClick={() => void copyText(row.original.phone_number, 'Phone number')}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
-              >
-                <Copy size={13} strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <QuickChatButton
+                  phone={row.original.phone_number}
+                  name={row.original.tech_name || row.original.business_name}
+                />
+                <button
+                  type="button"
+                  aria-label="Copy phone number"
+                  onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+                >
+                  <Copy size={13} strokeWidth={1.5} />
+                </button>
+              </div>
             )}
           </div>
         ),
@@ -749,6 +756,10 @@ export function TechniciansPage() {
                       <Copy size={13} strokeWidth={1.5} />
                     </button>
                   )}
+                  <QuickChatButton
+                    phone={drawerTech.phone_number}
+                    name={drawerTech.tech_name || drawerTech.business_name}
+                  />
                 </dd>
               </div>
               <div className="col-span-2">

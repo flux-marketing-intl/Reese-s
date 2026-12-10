@@ -3,6 +3,7 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
+import { ChatProvider } from '../contexts/ChatContext';
 
 export function AppShell() {
   const { user, role, loading } = useAuth();
@@ -32,13 +33,15 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
-      <main className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-        <Outlet />
-      </main>
-      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
-    </div>
+    <ChatProvider>
+      <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+        <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
+        <main className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
+          <Outlet />
+        </main>
+        <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+      </div>
+    </ChatProvider>
   );
 }
 
