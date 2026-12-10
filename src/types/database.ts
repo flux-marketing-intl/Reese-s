@@ -140,6 +140,8 @@ export interface InitialLead {
   service: string;
   lead_status: LeadStatus;
   first_message: string;
+  post_text: string;
+  job_context: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;

@@ -46,6 +46,8 @@ const COLUMN_OPTIONS = [
   { id: 'service', label: 'Service' },
   { id: 'lead_status', label: 'Lead Status' },
   { id: 'first_message', label: 'First Message' },
+  { id: 'job_context', label: 'Job Context' },
+  { id: 'post_text', label: 'Post Text' },
 ];
 
 export function InitialLeadsPage() {
@@ -69,6 +71,7 @@ export function InitialLeadsPage() {
   // Drawer editable fields
   const [editPhone, setEditPhone] = useState('');
   const [editExtraPhones, setEditExtraPhones] = useState<string[]>([]);
+  const [editJobContext, setEditJobContext] = useState('');
   const [editFirstMsg, setEditFirstMsg] = useState('');
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
@@ -90,6 +93,10 @@ export function InitialLeadsPage() {
   } = useGridPreferences(
     'initial_leads',
     COLUMN_OPTIONS.map((c) => c.id),
+    {
+      job_context: false,
+      post_text: false,
+    },
   );
 
   useEffect(() => {
@@ -113,6 +120,7 @@ export function InitialLeadsPage() {
     if (drawerLead) {
       setEditPhone(drawerLead.phone_number || '');
       setEditExtraPhones(drawerLead.extra_phones ?? []);
+      setEditJobContext(drawerLead.job_context || '');
       setEditFirstMsg(drawerLead.first_message || '');
       setEditArea(drawerLead.area || '');
       setEditService(drawerLead.service || '');
@@ -145,7 +153,7 @@ export function InitialLeadsPage() {
       if (debouncedSearch) {
         const escaped = debouncedSearch.replace(/[,()]/g, '');
         query = query.or(
-          `cust_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%,area.ilike.%${escaped}%,service.ilike.%${escaped}%,first_message.ilike.%${escaped}%`,
+          `cust_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%,area.ilike.%${escaped}%,service.ilike.%${escaped}%,job_context.ilike.%${escaped}%,post_text.ilike.%${escaped}%,first_message.ilike.%${escaped}%`,
         );
       }
 
@@ -344,6 +352,7 @@ export function InitialLeadsPage() {
         extra_phones: cleanExtra,
         area: editArea.trim(),
         service: editService.trim(),
+        job_context: editJobContext.trim(),
         first_message: editFirstMsg.trim(),
       })
       .eq('id', drawerLead.id);
@@ -360,6 +369,7 @@ export function InitialLeadsPage() {
       extra_phones: cleanExtra,
       area: editArea.trim(),
       service: editService.trim(),
+      job_context: editJobContext.trim(),
       first_message: editFirstMsg.trim(),
     });
     setEditExtraPhones(cleanExtra);
@@ -567,6 +577,20 @@ export function InitialLeadsPage() {
             </div>
           </div>
         ),
+      },
+      {
+        id: 'job_context',
+        accessorKey: 'job_context',
+        header: 'Job Context',
+        size: 200,
+        cell: ({ row }) => <TruncatedCell text={row.original.job_context} />,
+      },
+      {
+        id: 'post_text',
+        accessorKey: 'post_text',
+        header: 'Post Text',
+        size: 240,
+        cell: ({ row }) => <TruncatedCell text={row.original.post_text} />,
       },
     ],
     [copyText, handleSaveFirstMessage, handleStatusChange, inlineMsgLeadId, inlineMsgDraft],
@@ -883,6 +907,35 @@ export function InitialLeadsPage() {
                   <label className="mb-1 block text-[11px] text-[var(--muted)]">Service</label>
                   <Input value={editService} onChange={(e) => setEditService(e.target.value)} />
                 </div>
+              </div>
+
+              {drawerLead.post_text && (
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-[11px] text-[var(--muted)]">Post Text</label>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(drawerLead.post_text, 'Post text')}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <Copy size={12} strokeWidth={1.5} />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+                    {drawerLead.post_text}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-[11px] text-[var(--muted)]">Job Context</label>
+                <Textarea
+                  rows={3}
+                  value={editJobContext}
+                  onChange={(e) => setEditJobContext(e.target.value)}
+                  placeholder="Notes on scope, timing, or customer details..."
+                />
               </div>
 
               <div>

@@ -35,7 +35,8 @@ export function ConvertLeadDialog({
   const [extraPhones, setExtraPhones] = useState<string[]>([]);
   const [area, setArea] = useState('');
   const [service, setService] = useState('');
-  const [firstMessage, setFirstMessage] = useState('');
+  const [postText, setPostText] = useState('');
+  const [jobContext, setJobContext] = useState('');
   const [duplicateMatch, setDuplicateMatch] = useState<Pick<
     InitialLead,
     'id' | 'cust_name' | 'phone_number' | 'lead_status'
@@ -50,11 +51,8 @@ export function ConvertLeadDialog({
       setExtraPhones([]);
       setArea(post.area || post.account_area || '');
       setService(post.included_keyword || '');
-      setFirstMessage(
-        post.name
-          ? `Hi ${post.name.split(' ')[0]}, saw your post regarding ${post.included_keyword || 'home service'} in ${post.area || 'your area'}. Are you still looking for someone to take a look?`
-          : '',
-      );
+      setPostText(post.post_text || '');
+      setJobContext('');
       setDuplicateMatch(null);
       setError(null);
     }
@@ -108,7 +106,9 @@ export function ConvertLeadDialog({
       area: area.trim(),
       service: service.trim(),
       lead_status: leadStatus,
-      first_message: firstMessage.trim(),
+      first_message: '',
+      post_text: postText.trim(),
+      job_context: jobContext.trim(),
       created_by: user?.id ?? null,
     });
 
@@ -241,12 +241,24 @@ export function ConvertLeadDialog({
 
             <div>
               <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                First Message
+                Post Text
               </label>
               <Textarea
                 rows={3}
-                value={firstMessage}
-                onChange={(e) => setFirstMessage(e.target.value)}
+                value={postText}
+                onChange={(e) => setPostText(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Job Context
+              </label>
+              <Textarea
+                rows={2}
+                value={jobContext}
+                onChange={(e) => setJobContext(e.target.value)}
+                placeholder="Notes on scope, timing, or customer details..."
               />
             </div>
 

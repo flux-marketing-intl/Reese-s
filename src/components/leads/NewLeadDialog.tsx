@@ -24,7 +24,7 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
   const [extraPhones, setExtraPhones] = useState<string[]>([]);
   const [area, setArea] = useState('');
   const [service, setService] = useState('');
-  const [firstMessage, setFirstMessage] = useState('');
+  const [jobContext, setJobContext] = useState('');
   const [duplicateMatch, setDuplicateMatch] = useState<Pick<
     InitialLead,
     'id' | 'cust_name' | 'phone_number' | 'lead_status'
@@ -39,7 +39,7 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
       setExtraPhones([]);
       setArea('');
       setService('');
-      setFirstMessage('');
+      setJobContext('');
       setDuplicateMatch(null);
       setError(null);
     }
@@ -90,7 +90,9 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
       area: area.trim(),
       service: service.trim(),
       lead_status: leadStatus,
-      first_message: firstMessage.trim(),
+      first_message: '',
+      post_text: '',
+      job_context: jobContext.trim(),
       created_by: user?.id ?? null,
     });
 
@@ -231,13 +233,13 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
 
             <div>
               <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                First Message
+                Job Context
               </label>
               <Textarea
                 rows={3}
-                value={firstMessage}
-                onChange={(e) => setFirstMessage(e.target.value)}
-                placeholder="Initial outreach message..."
+                value={jobContext}
+                onChange={(e) => setJobContext(e.target.value)}
+                placeholder="Notes on scope, timing, or customer details..."
               />
             </div>
 
