@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import type { AppRole, Profile } from '../types/database';
@@ -24,6 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<AppRole | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
 
   const loadUserDetails = useCallback(async (userId: string) => {
     const [{ data: prof, error: profErr }, { data: roleRow, error: roleErr }] = await Promise.all([
@@ -32,6 +33,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ]);
 
     if (profErr || roleErr || !prof || !roleRow) {
+      loadedUserIdRef.current = null;
       setProfile(null);
       setRole(null);
       setAuthError('Your account does not have an active workspace role.');
@@ -40,6 +42,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (!prof.is_active) {
+      loadedUserIdRef.current = null;
       setProfile(null);
       setRole(null);
       setAuthError('Your account has been deactivated. Contact an administrator.');
@@ -47,6 +50,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    loadedUserIdRef.current = userId;
     setAuthError(null);
     setProfile(prof as Profile);
     setRole(roleRow.role as AppRole);
@@ -66,19 +70,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
-      if (nextSession?.user) {
-        setLoading(true);
-        loadUserDetails(nextSession.user.id).finally(() => {
-          if (mounted) setLoading(false);
-        });
-      } else {
+      if (!nextSession?.user) {
+        loadedUserIdRef.current = null;
         setProfile(null);
         setRole(null);
         setLoading(false);
+        return;
       }
+
+      // Supabase emits TOKEN_REFRESHED / SIGNED_IN on browser tab focus for the active user.
+      // Never flip `loading` back to true for the already-loaded user, or AppShell will unmount the page.
+      if (event === 'TOKEN_REFRESHED' || loadedUserIdRef.current === nextSession.user.id) {
+        return;
+      }
+
+      setLoading(true);
+      loadUserDetails(nextSession.user.id).finally(() => {
+        if (mounted) setLoading(false);
+      });
     });
 
     return () => {
@@ -104,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     setAuthError(null);
+    loadedUserIdRef.current = null;
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);

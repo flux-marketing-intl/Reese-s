@@ -784,9 +784,9 @@ export function RawPostsPage() {
     : (summary?.sections?.[activeSection] ?? postsQuery.data?.total ?? rows.length);
 
   return (
-    <div className="flex flex-1 flex-col min-h-0">
+    <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
             Raw Posts
@@ -844,7 +844,7 @@ export function RawPostsPage() {
       </div>
 
       {/* Section Tabs */}
-      <div className="px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
         <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-4 min-w-max">
           {RAW_POST_SECTIONS.map((sec) => {
             const isActive = activeSection === sec;
@@ -877,7 +877,7 @@ export function RawPostsPage() {
       </div>
 
       {/* Toolbar OR Bulk Action Bar */}
-      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
         {selectedArray.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 w-full justify-between">
             <div className="flex flex-wrap items-center gap-2">

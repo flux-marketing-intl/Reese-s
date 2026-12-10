@@ -42,8 +42,8 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="flex flex-1 flex-col min-h-0">
-      <div className="px-3 md:px-4 pt-3 pb-2 border-b border-[var(--hairline)] flex items-baseline gap-3">
+    <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
+      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 border-b border-[var(--hairline)] flex items-baseline gap-3">
         <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
           Settings
         </h1>
@@ -53,7 +53,7 @@ export function SettingsPage() {
       </div>
 
       {/* Mobile horizontal tabs */}
-      <div className="md:hidden border-b border-[var(--hairline)] px-3 overflow-x-auto no-scrollbar">
+      <div className="shrink-0 md:hidden border-b border-[var(--hairline)] px-3 overflow-x-auto no-scrollbar">
         <div role="tablist" aria-label="Settings sections" className="flex items-center gap-4 min-w-max">
           {SETTINGS_TABS.map((tab) => {
             const isActive = activeTab === tab.id;

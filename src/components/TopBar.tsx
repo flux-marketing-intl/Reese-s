@@ -27,7 +27,7 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
   const roleLabel = role === 'admin' ? 'Admin' : 'Lead Updater';
 
   return (
-    <header className="sticky top-0 z-30 h-[44px] w-full border-b border-[var(--hairline)] bg-[var(--bg)]">
+    <header className="sticky top-0 z-30 h-[44px] w-full shrink-0 border-b border-[var(--hairline)] bg-[var(--bg)]">
       <div className="flex h-full items-center justify-between px-3 md:px-4">
         {/* Left: Wordmark + Desktop Nav */}
         <div className="flex items-center gap-5 min-w-0">

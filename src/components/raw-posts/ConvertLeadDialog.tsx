@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { normalizePhone } from '../../lib/format';
+import { formatUsPhoneInput, normalizePhone } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { InitialLead, RawPost } from '../../types/database';
@@ -11,7 +11,7 @@ import { StatusDot } from '../ui/StatusDot';
 
 function extractPhoneFromText(text: string): string {
   const match = text.match(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-  return match ? match[0].trim() : '';
+  return match ? formatUsPhoneInput(match[0].trim()) : '';
 }
 
 interface ConvertLeadDialogProps {
@@ -32,6 +32,7 @@ export function ConvertLeadDialog({
 
   const [custName, setCustName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [extraPhones, setExtraPhones] = useState<string[]>([]);
   const [area, setArea] = useState('');
   const [service, setService] = useState('');
   const [firstMessage, setFirstMessage] = useState('');
@@ -46,6 +47,7 @@ export function ConvertLeadDialog({
     if (open && post) {
       setCustName(post.name || '');
       setPhoneNumber(extractPhoneFromText(post.post_text || ''));
+      setExtraPhones([]);
       setArea(post.area || post.account_area || '');
       setService(post.included_keyword || '');
       setFirstMessage(
@@ -60,22 +62,30 @@ export function ConvertLeadDialog({
 
   useEffect(() => {
     if (!open) return;
-    const digits = normalizePhone(phoneNumber);
-    if (digits.length < 7) {
+    const candidates = [phoneNumber, ...extraPhones].filter(
+      (p) => normalizePhone(p).replace(/\D/g, '').length >= 7,
+    );
+    if (candidates.length === 0) {
       setDuplicateMatch(null);
       return;
     }
 
     const timer = window.setTimeout(async () => {
-      const { data } = await supabase.rpc('find_duplicate_lead_by_phone', {
-        p_phone: phoneNumber,
-      });
-      const match = Array.isArray(data) ? data[0] : null;
-      setDuplicateMatch((match as typeof duplicateMatch) ?? null);
+      for (const candidate of candidates) {
+        const { data } = await supabase.rpc('find_duplicate_lead_by_phone', {
+          p_phone: candidate,
+        });
+        const match = Array.isArray(data) ? data[0] : null;
+        if (match) {
+          setDuplicateMatch(match as typeof duplicateMatch);
+          return;
+        }
+      }
+      setDuplicateMatch(null);
     }, 200);
 
     return () => window.clearTimeout(timer);
-  }, [open, phoneNumber]);
+  }, [open, phoneNumber, extraPhones]);
 
   const handleSave = async (markAsDuplicate: boolean) => {
     if (!post) return;
@@ -88,11 +98,13 @@ export function ConvertLeadDialog({
 
     const leadStatus = markAsDuplicate ? 'Duplicate' : 'New to Contact';
     const nextSection = markAsDuplicate ? 'Duplicate' : 'Initial Leads';
+    const cleanExtraPhones = extraPhones.map((p) => p.trim()).filter(Boolean);
 
     const { error: insertErr } = await supabase.from('initial_leads').insert({
       raw_post_id: post.id,
       cust_name: custName.trim(),
       phone_number: phoneNumber.trim(),
+      extra_phones: cleanExtraPhones,
       area: area.trim(),
       service: service.trim(),
       lead_status: leadStatus,
@@ -120,7 +132,7 @@ export function ConvertLeadDialog({
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
         <Dialog.Content
           aria-label="Convert to Initial Lead"
-          className="fixed left-1/2 top-1/2 z-50 w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
@@ -147,15 +159,59 @@ export function ConvertLeadDialog({
             </div>
 
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                Phone Number
-              </label>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="block text-[12px] font-medium text-[var(--muted)]">
+                  Phone Number
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setExtraPhones((prev) => [...prev, ''])}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  <Plus size={12} strokeWidth={1.5} />
+                  <span>Add extra phone</span>
+                </button>
+              </div>
               <Input
+                type="tel"
+                inputMode="tel"
                 value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
-                placeholder="+1 512-555-0142"
+                onChange={(e) => setPhoneNumber(formatUsPhoneInput(e.target.value))}
+                placeholder="(512) 555-0142"
                 className="font-mono-tabular"
               />
+              {extraPhones.length > 0 && (
+                <div className="mt-2 space-y-2">
+                  {extraPhones.map((extra, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <Input
+                        type="tel"
+                        inputMode="tel"
+                        value={extra}
+                        onChange={(e) => {
+                          const formatted = formatUsPhoneInput(e.target.value);
+                          setExtraPhones((prev) =>
+                            prev.map((item, i) => (i === idx ? formatted : item)),
+                          );
+                        }}
+                        placeholder="(512) 555-0199"
+                        aria-label={`Extra phone number ${idx + 1}`}
+                        className="font-mono-tabular"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove extra phone ${idx + 1}`}
+                        onClick={() =>
+                          setExtraPhones((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                      >
+                        <X size={13} strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
               {duplicateMatch && (
                 <div className="mt-1.5 rounded-[4px] border border-[var(--status-ochre)] bg-[var(--bg)] px-2.5 py-2 text-[12px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">

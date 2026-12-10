@@ -28,7 +28,7 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--bg)] px-3 md:px-4 py-1.5 text-[12px] text-[var(--muted)]">
+    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--bg)] px-3 md:px-4 py-1.5 text-[12px] text-[var(--muted)]">
       <div className="font-mono-tabular">
         {totalCount.toLocaleString()} total · Page {page} of {totalPages}
       </div>

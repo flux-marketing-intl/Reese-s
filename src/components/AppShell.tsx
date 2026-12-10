@@ -32,9 +32,9 @@ export function AppShell() {
   }
 
   return (
-    <div className="flex min-h-full flex-col bg-[var(--bg)] text-[var(--text)]">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <TopBar onOpenCommandPalette={() => setCmdOpen(true)} />
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
         <Outlet />
       </main>
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />

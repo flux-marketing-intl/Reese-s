@@ -452,9 +452,9 @@ export function TechniciansPage() {
   const activeFiltersCount = [areaFilter, serviceFilter].filter(Boolean).length;
 
   return (
-    <div className="flex flex-1 flex-col min-h-0">
+    <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
             Technicians
@@ -478,7 +478,7 @@ export function TechniciansPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-t border-[var(--hairline)]">
+      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-t border-[var(--hairline)]">
         <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
           <div className="relative w-full sm:w-64">
             <Search

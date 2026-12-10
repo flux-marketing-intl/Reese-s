@@ -13,9 +13,10 @@ import {
   Rows3,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatUsPhoneInput } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
@@ -66,6 +67,8 @@ export function InitialLeadsPage() {
   const [newLeadOpen, setNewLeadOpen] = useState(() => searchParams.get('action') === 'new');
 
   // Drawer editable fields
+  const [editPhone, setEditPhone] = useState('');
+  const [editExtraPhones, setEditExtraPhones] = useState<string[]>([]);
   const [editFirstMsg, setEditFirstMsg] = useState('');
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
@@ -108,6 +111,8 @@ export function InitialLeadsPage() {
 
   useEffect(() => {
     if (drawerLead) {
+      setEditPhone(drawerLead.phone_number || '');
+      setEditExtraPhones(drawerLead.extra_phones ?? []);
       setEditFirstMsg(drawerLead.first_message || '');
       setEditArea(drawerLead.area || '');
       setEditService(drawerLead.service || '');
@@ -326,10 +331,17 @@ export function InitialLeadsPage() {
 
   const handleSaveDrawerFields = async () => {
     if (!drawerLead) return;
+    if (!editPhone.trim()) {
+      toast('Primary phone number is required', 'error');
+      return;
+    }
+    const cleanExtra = editExtraPhones.map((p) => p.trim()).filter(Boolean);
     setSavingDrawer(true);
     const { error } = await supabase
       .from('initial_leads')
       .update({
+        phone_number: editPhone.trim(),
+        extra_phones: cleanExtra,
         area: editArea.trim(),
         service: editService.trim(),
         first_message: editFirstMsg.trim(),
@@ -344,10 +356,13 @@ export function InitialLeadsPage() {
 
     setDrawerLead({
       ...drawerLead,
+      phone_number: editPhone.trim(),
+      extra_phones: cleanExtra,
       area: editArea.trim(),
       service: editService.trim(),
       first_message: editFirstMsg.trim(),
     });
+    setEditExtraPhones(cleanExtra);
     toast('Lead updated');
     void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
   };
@@ -382,24 +397,37 @@ export function InitialLeadsPage() {
         accessorKey: 'phone_number',
         header: 'Phone Number',
         size: 165,
-        cell: ({ row }) => (
-          <div
-            className="flex items-center justify-between gap-1 min-w-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="font-mono-tabular text-[12px] text-[var(--text)] truncate">
-              {row.original.phone_number}
-            </span>
-            <button
-              type="button"
-              aria-label="Copy phone number"
-              onClick={() => void copyText(row.original.phone_number, 'Phone number')}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+        cell: ({ row }) => {
+          const extras = row.original.extra_phones ?? [];
+          return (
+            <div
+              className="flex items-center justify-between gap-1 min-w-0"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Copy size={13} strokeWidth={1.5} />
-            </button>
-          </div>
-        ),
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="font-mono-tabular text-[12px] text-[var(--text)] truncate">
+                  {row.original.phone_number}
+                </span>
+                {extras.length > 0 && (
+                  <span
+                    title={extras.join(', ')}
+                    className="font-mono-tabular text-[11px] text-[var(--muted)] shrink-0"
+                  >
+                    +{extras.length}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="Copy phone number"
+                onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+              >
+                <Copy size={13} strokeWidth={1.5} />
+              </button>
+            </div>
+          );
+        },
       },
       {
         id: 'area',
@@ -551,9 +579,9 @@ export function InitialLeadsPage() {
     : (counts?.[statusFilter] ?? leadsQuery.data?.total ?? rows.length);
 
   return (
-    <div className="flex flex-1 flex-col min-h-0">
+    <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
             Initial Leads
@@ -572,7 +600,7 @@ export function InitialLeadsPage() {
       </div>
 
       {/* Status Filter Row */}
-      <div className="px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
         <div role="tablist" aria-label="Lead status filters" className="flex items-center gap-4 min-w-max">
           {STATUS_TABS.map((tab) => {
             const isActive = statusFilter === tab;
@@ -608,7 +636,7 @@ export function InitialLeadsPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
         <div className="relative w-full sm:w-72">
           <Search
             size={14}
@@ -682,7 +710,10 @@ export function InitialLeadsPage() {
               <StatusDot status={lead.lead_status} />
             </div>
             <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
-              <span className="font-mono-tabular shrink-0">{lead.phone_number}</span>
+              <span className="font-mono-tabular shrink-0">
+                {lead.phone_number}
+                {(lead.extra_phones?.length ?? 0) > 0 ? ` +${lead.extra_phones.length}` : ''}
+              </span>
               {lead.area && <span className="truncate">· {lead.area}</span>}
               {lead.service && <span className="truncate">· {lead.service}</span>}
             </div>
@@ -779,6 +810,70 @@ export function InitialLeadsPage() {
 
             {/* Editable Fields */}
             <div className="space-y-3 pb-3 border-b border-[var(--hairline)]">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="text-[11px] text-[var(--muted)]">Phone Number</label>
+                  <button
+                    type="button"
+                    onClick={() => setEditExtraPhones((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    <Plus size={12} strokeWidth={1.5} />
+                    <span>Add extra phone</span>
+                  </button>
+                </div>
+                <Input
+                  type="tel"
+                  inputMode="tel"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(formatUsPhoneInput(e.target.value))}
+                  placeholder="(512) 555-0142"
+                  className="font-mono-tabular"
+                />
+                {editExtraPhones.length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    {editExtraPhones.map((extra, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <Input
+                          type="tel"
+                          inputMode="tel"
+                          value={extra}
+                          onChange={(e) => {
+                            const formatted = formatUsPhoneInput(e.target.value);
+                            setEditExtraPhones((prev) =>
+                              prev.map((item, i) => (i === idx ? formatted : item)),
+                            );
+                          }}
+                          placeholder="(512) 555-0199"
+                          aria-label={`Extra phone number ${idx + 1}`}
+                          className="font-mono-tabular"
+                        />
+                        {extra.trim() && (
+                          <button
+                            type="button"
+                            aria-label={`Copy extra phone ${idx + 1}`}
+                            onClick={() => void copyText(extra, 'Extra phone')}
+                            className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            <Copy size={13} strokeWidth={1.5} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Remove extra phone ${idx + 1}`}
+                          onClick={() =>
+                            setEditExtraPhones((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                        >
+                          <X size={13} strokeWidth={1.5} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>

@@ -135,6 +135,7 @@ export interface InitialLead {
   raw_post_id: number | null;
   cust_name: string;
   phone_number: string;
+  extra_phones: string[];
   area: string;
   service: string;
   lead_status: LeadStatus;

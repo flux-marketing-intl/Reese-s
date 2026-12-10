@@ -294,7 +294,7 @@ export function DataGrid<T extends { id: number | string }>({
       {/* Desktop & Tablet Data Grid (>= 768px) */}
       <div
         ref={scrollParentRef}
-        className="hidden md:block flex-1 overflow-auto border-t border-[var(--hairline)] bg-[var(--bg)]"
+        className="hidden md:block flex-1 min-h-0 overflow-auto border-t border-[var(--hairline)] bg-[var(--bg)]"
       >
         <table
           className="w-full border-collapse table-fixed text-[12.5px] tabular-nums"
@@ -506,7 +506,7 @@ export function DataGrid<T extends { id: number | string }>({
       </div>
 
       {/* Mobile Two-Line Hairline List (< 768px) */}
-      <div className="md:hidden flex-1 overflow-y-auto border-t border-[var(--hairline)] bg-[var(--bg)]">
+      <div className="md:hidden flex-1 min-h-0 overflow-y-auto border-t border-[var(--hairline)] bg-[var(--bg)]">
         {loading &&
           Array.from({ length: 8 }).map((_, idx) => (
             <div key={`msk-${idx}`} className="border-b border-[var(--hairline)] px-3 py-3 space-y-2">
