@@ -136,6 +136,9 @@ export interface InitialLead {
   cust_name: string;
   phone_number: string;
   extra_phones: string[];
+  phone_active: boolean | null;
+  phone_confidence: string;
+  phone_checked_at: string | null;
   area: string;
   service: string;
   lead_status: LeadStatus;
@@ -270,4 +273,84 @@ export interface BrowserProfilePerformanceRow {
   contacted: number;
   interested: number;
   top_service: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Quick Chat
+// ---------------------------------------------------------------------------
+export type ChatProtocol = 'rcs' | 'sms' | 'unknown';
+export type ChatDirection = 'incoming' | 'outgoing';
+
+export interface ChatConversation {
+  id: string;
+  phone_e164: string;
+  bridge_conversation_id: string | null;
+  protocol: ChatProtocol;
+  last_message_at: string | null;
+  last_incoming_at: string | null;
+  last_outgoing_at: string | null;
+  last_direction: ChatDirection | null;
+  last_preview: string;
+  last_read_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ChatConversationSummary = Pick<
+  ChatConversation,
+  | 'phone_e164'
+  | 'protocol'
+  | 'last_message_at'
+  | 'last_incoming_at'
+  | 'last_outgoing_at'
+  | 'last_direction'
+  | 'last_read_at'
+>;
+
+export interface ChatAttachmentMeta {
+  name?: string;
+  mime?: string;
+  size?: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversation_id: string;
+  bridge_message_id: string | null;
+  direction: ChatDirection;
+  body: string;
+  attachments: ChatAttachmentMeta[];
+  status: string;
+  origin: '' | 'crm' | 'phone';
+  outbox_id: string | null;
+  sent_at: string;
+  created_at: string;
+}
+
+export type ChatOutboxStatus =
+  | 'queued'
+  | 'sending'
+  | 'accepted'
+  | 'confirmed'
+  | 'rejected'
+  | 'ambiguous'
+  | 'canceled';
+
+export interface ChatOutboxItem {
+  id: string;
+  conversation_id: string;
+  body: string;
+  status: ChatOutboxStatus;
+  detail: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatBridgeStatus {
+  id: number;
+  state: string;
+  detail: string;
+  updated_at: string;
 }

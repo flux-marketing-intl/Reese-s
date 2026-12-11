@@ -27,6 +27,7 @@ import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { StatusDot } from '../components/ui/StatusDot';
 import { NewLeadDialog } from '../components/leads/NewLeadDialog';
+import { QuickChatButton } from '../components/chat/QuickChatButton';
 import {
   LEAD_STATUSES,
   type InitialLead,
@@ -42,6 +43,7 @@ const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
 const COLUMN_OPTIONS = [
   { id: 'cust_name', label: 'Cust Name' },
   { id: 'phone_number', label: 'Phone Number' },
+  { id: 'phone_active', label: 'Phone Status' },
   { id: 'area', label: 'Area' },
   { id: 'service', label: 'Service' },
   { id: 'lead_status', label: 'Lead Status' },
@@ -232,6 +234,151 @@ export function InitialLeadsPage() {
     };
   }, [queryClient]);
 
+  const latestRowsRef = useRef<InitialLead[]>([]);
+
+  useEffect(() => {
+    const rows = leadsQuery.data?.rows;
+    if (!rows) return;
+    latestRowsRef.current = rows;
+    window.postMessage(
+      {
+        source: 'reeses-app',
+        type: 'LEADS_SYNC',
+        leads: rows.map((r) => ({
+          id: r.id,
+          custName: r.cust_name,
+          rawPhone: r.phone_number,
+          phoneActive: r.phone_active,
+          phoneConfidence: r.phone_confidence,
+          currentStatus: r.lead_status,
+        })),
+      },
+      window.location.origin,
+    );
+  }, [leadsQuery.data?.rows]);
+
+  useEffect(() => {
+    const onWindowMessage = async (evt: MessageEvent) => {
+      if (evt.source !== window || evt.origin !== window.location.origin) return;
+      const msg = evt.data as {
+        source?: string;
+        type?: string;
+        requestId?: string;
+        leadId?: number;
+        phoneActive?: boolean;
+        phoneConfidence?: string;
+      } | null;
+
+      if (!msg || msg.source !== 'muffin-ext') {
+        return;
+      }
+
+      if (msg.type === 'GET_LEADS') {
+        const rows = latestRowsRef.current;
+        window.postMessage(
+          {
+            source: 'reeses-app',
+            type: 'GET_LEADS_RESULT',
+            requestId: msg.requestId,
+            leads: rows.map((r) => ({
+              id: r.id,
+              custName: r.cust_name,
+              rawPhone: r.phone_number,
+              phoneActive: r.phone_active,
+              phoneConfidence: r.phone_confidence,
+              currentStatus: r.lead_status,
+            })),
+          },
+          window.location.origin,
+        );
+        return;
+      }
+
+      if (msg.type !== 'SET_PHONE_VALIDATION') {
+        return;
+      }
+
+      if (!Number.isInteger(msg.leadId) || typeof msg.phoneActive !== 'boolean') {
+        window.postMessage(
+          {
+            source: 'reeses-app',
+            type: 'SET_PHONE_VALIDATION_RESULT',
+            requestId: msg.requestId,
+            ok: false,
+            error: 'Invalid leadId or phoneActive payload.',
+          },
+          window.location.origin,
+        );
+        return;
+      }
+
+      const leadId = msg.leadId as number;
+      const phoneActive = msg.phoneActive;
+      const phoneConfidence = String(msg.phoneConfidence ?? '').trim();
+      const phoneCheckedAt = new Date().toISOString();
+
+      queryClient.setQueriesData<{ rows: InitialLead[]; total: number | null }>(
+        { queryKey: ['initial_leads_list'] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                rows: old.rows.map((r) =>
+                  r.id === leadId
+                    ? {
+                        ...r,
+                        phone_active: phoneActive,
+                        phone_confidence: phoneConfidence,
+                        phone_checked_at: phoneCheckedAt,
+                      }
+                    : r,
+                ),
+              }
+            : old,
+      );
+
+      setDrawerLead((prev) =>
+        prev && prev.id === leadId
+          ? {
+              ...prev,
+              phone_active: phoneActive,
+              phone_confidence: phoneConfidence,
+              phone_checked_at: phoneCheckedAt,
+            }
+          : prev,
+      );
+
+      const { error } = await supabase
+        .from('initial_leads')
+        .update({
+          phone_active: phoneActive,
+          phone_confidence: phoneConfidence,
+          phone_checked_at: phoneCheckedAt,
+        })
+        .eq('id', leadId);
+
+      if (error) {
+        void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+      }
+
+      window.postMessage(
+        {
+          source: 'reeses-app',
+          type: 'SET_PHONE_VALIDATION_RESULT',
+          requestId: msg.requestId,
+          ok: !error,
+          error: error ? error.message : null,
+        },
+        window.location.origin,
+      );
+    };
+
+    window.addEventListener('message', onWindowMessage);
+    return () => {
+      window.removeEventListener('message', onWindowMessage);
+    };
+  }, [queryClient]);
+
   const copyText = useCallback(
     async (text: string, label: string) => {
       try {
@@ -344,12 +491,16 @@ export function InitialLeadsPage() {
       return;
     }
     const cleanExtra = editExtraPhones.map((p) => p.trim()).filter(Boolean);
+    const phoneChanged = editPhone.trim() !== (drawerLead.phone_number || '');
     setSavingDrawer(true);
     const { error } = await supabase
       .from('initial_leads')
       .update({
         phone_number: editPhone.trim(),
         extra_phones: cleanExtra,
+        ...(phoneChanged
+          ? { phone_active: null, phone_confidence: '', phone_checked_at: null }
+          : {}),
         area: editArea.trim(),
         service: editService.trim(),
         job_context: editJobContext.trim(),
@@ -367,6 +518,9 @@ export function InitialLeadsPage() {
       ...drawerLead,
       phone_number: editPhone.trim(),
       extra_phones: cleanExtra,
+      ...(phoneChanged
+        ? { phone_active: null, phone_confidence: '', phone_checked_at: null }
+        : {}),
       area: editArea.trim(),
       service: editService.trim(),
       job_context: editJobContext.trim(),
@@ -427,15 +581,53 @@ export function InitialLeadsPage() {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                aria-label="Copy phone number"
-                onClick={() => void copyText(row.original.phone_number, 'Phone number')}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
-              >
-                <Copy size={13} strokeWidth={1.5} />
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <QuickChatButton phone={row.original.phone_number} name={row.original.cust_name} />
+                <button
+                  type="button"
+                  aria-label="Copy phone number"
+                  onClick={() => void copyText(row.original.phone_number, 'Phone number')}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui shrink-0"
+                >
+                  <Copy size={13} strokeWidth={1.5} />
+                </button>
+              </div>
             </div>
+          );
+        },
+      },
+      {
+        id: 'phone_active',
+        accessorKey: 'phone_active',
+        header: 'Phone Status',
+        size: 145,
+        cell: ({ row }) => {
+          const active = row.original.phone_active;
+          const conf = row.original.phone_confidence;
+          if (active === null || active === undefined) {
+            return <span className="text-[12px] text-[var(--muted)]">—</span>;
+          }
+          return (
+            <span
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[var(--text)]"
+              title={
+                row.original.phone_checked_at
+                  ? `Checked ${formatDateTime(row.original.phone_checked_at)}`
+                  : undefined
+              }
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block h-[6px] w-[6px] shrink-0 rounded-full"
+                style={{
+                  backgroundColor: active ? 'var(--status-olive)' : 'var(--status-brick)',
+                }}
+              />
+              <span>{active ? 'Active' : 'Inactive'}</span>
+              {conf && (
+                <span className="text-[11px] text-[var(--muted)]">· {conf}</span>
+              )}
+            </span>
           );
         },
       },
@@ -738,6 +930,23 @@ export function InitialLeadsPage() {
                 {lead.phone_number}
                 {(lead.extra_phones?.length ?? 0) > 0 ? ` +${lead.extra_phones.length}` : ''}
               </span>
+              {lead.phone_active !== null && lead.phone_active !== undefined && (
+                <span className="inline-flex items-center gap-1 shrink-0">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-[5px] w-[5px] rounded-full"
+                    style={{
+                      backgroundColor: lead.phone_active
+                        ? 'var(--status-olive)'
+                        : 'var(--status-brick)',
+                    }}
+                  />
+                  <span>
+                    {lead.phone_active ? 'Active' : 'Inactive'}
+                    {lead.phone_confidence ? ` (${lead.phone_confidence})` : ''}
+                  </span>
+                </span>
+              )}
               {lead.area && <span className="truncate">· {lead.area}</span>}
               {lead.service && <span className="truncate">· {lead.service}</span>}
             </div>
@@ -797,6 +1006,44 @@ export function InitialLeadsPage() {
                     >
                       <Copy size={13} strokeWidth={1.5} />
                     </button>
+                    <QuickChatButton phone={drawerLead.phone_number} name={drawerLead.cust_name} />
+                    {(drawerLead.extra_phones ?? []).map((extra, i) => (
+                      <QuickChatButton
+                        key={`${extra}-${i}`}
+                        phone={extra}
+                        name={`${drawerLead.cust_name} (extra ${i + 1})`}
+                        showTime={false}
+                      />
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-[var(--muted)]">
+                    <span>Phone Check:</span>
+                    {drawerLead.phone_active === null || drawerLead.phone_active === undefined ? (
+                      <span>Not checked yet</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 text-[var(--text)]">
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-[6px] w-[6px] rounded-full"
+                          style={{
+                            backgroundColor: drawerLead.phone_active
+                              ? 'var(--status-olive)'
+                              : 'var(--status-brick)',
+                          }}
+                        />
+                        <span>
+                          {drawerLead.phone_active ? 'Active' : 'Inactive'}
+                          {drawerLead.phone_confidence
+                            ? ` · Confidence: ${drawerLead.phone_confidence}`
+                            : ''}
+                        </span>
+                        {drawerLead.phone_checked_at && (
+                          <span className="text-[var(--muted)]">
+                            ({formatDateTime(drawerLead.phone_checked_at)})
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </div>
                 </div>
 
