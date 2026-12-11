@@ -230,3 +230,44 @@ export interface ActivityLogRow {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export type ProfilePriority = 'none' | 'first' | 'second';
+
+export interface LaunchHistoryEntry {
+  at: string;
+  by: string | null;
+}
+
+export interface BrowserProfile {
+  id: string;
+  profile_name: string;
+  ix_profile_id: string;
+  group_name: string | null;
+  account_area: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  last_launched_at: string | null;
+  launched_by_name: string | null;
+  launched_by_email: string | null;
+  launch_history: LaunchHistoryEntry[];
+  notes: string | null;
+  is_active: boolean;
+  profile_priority: ProfilePriority;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BrowserProfilePerformanceRow {
+  profile_id: string;
+  profile_name: string;
+  ix_profile_id: string;
+  account_area: string | null;
+  profile_priority: ProfilePriority;
+  launch_count: number;
+  scraped_posts: number;
+  initial_leads: number;
+  contacted: number;
+  interested: number;
+  top_service: string | null;
+}

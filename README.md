@@ -38,6 +38,7 @@ Migrations live in `supabase/migrations/`:
 6. `20261208003000_raw_posts_canonicalizer.sql` – `20261208005000_raw_post_section_history.sql` — Canonical post link/ID normalization, duplicate detection fields/RPCs, and raw post section movement history.
 7. `20261208010000_ai_check_and_auto_mode.sql` – `20261208011500_fix_service_role_cron_rpc_security_definer.sql` — Pending count & atomic batch-claiming RPCs, server-side Auto AI settings/status helpers, `pg_cron` + `pg_net` schedule (`reeses-auto-ai-classify`), Vault secret (`ai_cron_secret`), and `service_role` RPC security-definer wrappers.
 8. `20261208150000_remove_daily_cap_and_add_ai_auto_runs.sql` — Removes the old daily limit column/check from `settings`, adds `public.ai_auto_runs` ledger + admin RLS, stale-run sweeping (4-minute timeout -> `'stale'`), overlap check against active `'started'` runs, and 14-day retention cleanup.
+9. `20261211160000_browser_profiles_and_map.sql` — Adds `public.browser_profiles` (ixBrowser profile directory, priority tiers, area coordinates, PKT launch tracking) and `public.browser_profile_performance` RPC.
 
 Apply migrations to a linked Supabase project with:
 
@@ -111,6 +112,14 @@ To remove seeded sample rows before production use, run:
 ```sql
 truncate table public.lead_status_history, public.initial_leads, public.raw_post_ai_claims, public.raw_posts, public.technicians, public.activity_log restart identity;
 ```
+
+## ixBrowser Bridge (Local Profile Launcher)
+
+The **Browser Profiles** page launches and closes local ixBrowser profiles over HTTPS via a lightweight zero-dependency localhost bridge (`tools/ixbrowser-bridge`, listening on `http://127.0.0.1:27843` and forwarding to ixBrowser OpenAPI on `http://127.0.0.1:53200/api/v2/*`):
+
+- Team members can click **Download Bridge** directly on `/browser-profiles` to download `ixbrowser-bridge.zip`, extract it, and run `start.bat` (or `install.bat` once on Windows startup).
+- Requires **Node.js 18+** and **ixBrowser** running locally with its API enabled on port `53200`.
+- Daily **Launched Today** counts, midnight rollover timers, and **Profile Performance** presets run in **PKT (`Asia/Karachi`)**.
 
 ## Deploying as a Static Site (Vercel / Netlify)
 

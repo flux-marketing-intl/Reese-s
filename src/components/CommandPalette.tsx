@@ -84,6 +84,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       { id: 'nav-raw', group: 'Pages', label: 'Raw Posts', action: () => navigate('/raw-posts') },
       { id: 'nav-leads', group: 'Pages', label: 'Initial Leads', action: () => navigate('/initial-leads') },
       { id: 'nav-tech', group: 'Pages', label: 'Technicians', action: () => navigate('/technicians') },
+      { id: 'nav-profiles', group: 'Pages', label: 'Browser Profiles', action: () => navigate('/browser-profiles') },
+      { id: 'nav-map', group: 'Pages', label: 'Coverage Map', action: () => navigate('/map') },
       ...(isAdmin
         ? [{ id: 'nav-settings', group: 'Pages', label: 'Settings', action: () => navigate('/settings') }]
         : []),

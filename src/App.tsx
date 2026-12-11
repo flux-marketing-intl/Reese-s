@@ -16,6 +16,12 @@ const InitialLeadsPage = lazy(() =>
 const TechniciansPage = lazy(() =>
   import('./pages/TechniciansPage').then((m) => ({ default: m.TechniciansPage })),
 );
+const BrowserProfilesPage = lazy(() =>
+  import('./pages/BrowserProfilesPage').then((m) => ({ default: m.BrowserProfilesPage })),
+);
+const MapPage = lazy(() =>
+  import('./pages/MapPage').then((m) => ({ default: m.MapPage })),
+);
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
@@ -39,6 +45,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/raw-posts': "Raw Posts · Reese's",
   '/initial-leads': "Initial Leads · Reese's",
   '/technicians': "Technicians · Reese's",
+  '/browser-profiles': "Browser Profiles · Reese's",
+  '/map': "Map · Reese's",
   '/settings': "Settings · Reese's",
   '/dev/logo-options': "Logo Options · Reese's",
 };
@@ -94,6 +102,22 @@ export function App() {
                     element={
                       <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
                         <TechniciansPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/browser-profiles"
+                    element={
+                      <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                        <BrowserProfilesPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/map"
+                    element={
+                      <Suspense fallback={<div className="p-4 text-[12.5px] text-[var(--muted)]">Loading...</div>}>
+                        <MapPage />
                       </Suspense>
                     }
                   />

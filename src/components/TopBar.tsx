@@ -21,6 +21,8 @@ export function TopBar({ onOpenCommandPalette }: TopBarProps) {
     { to: '/raw-posts', label: 'Raw Posts' },
     { to: '/initial-leads', label: 'Initial Leads' },
     { to: '/technicians', label: 'Technicians' },
+    { to: '/browser-profiles', label: 'Browser Profiles' },
+    { to: '/map', label: 'Map' },
     ...(isAdmin ? [{ to: '/settings', label: 'Settings' }] : []),
   ];
 
