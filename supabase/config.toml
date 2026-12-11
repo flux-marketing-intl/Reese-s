@@ -1,0 +1,4 @@
+# Keep JWT verification disabled only for public/API-key-authenticated functions
+# that verify their own caller credentials inside the function.
+[functions.chat-connector]
+verify_jwt = false
