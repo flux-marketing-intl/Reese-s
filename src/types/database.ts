@@ -136,6 +136,9 @@ export interface InitialLead {
   cust_name: string;
   phone_number: string;
   extra_phones: string[];
+  phone_active: boolean | null;
+  phone_confidence: string;
+  phone_checked_at: string | null;
   area: string;
   service: string;
   lead_status: LeadStatus;

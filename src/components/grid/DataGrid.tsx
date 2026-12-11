@@ -439,6 +439,7 @@ export function DataGrid<T extends { id: number | string }>({
                     <tr
                       key={row.id}
                       data-index={vRow.index}
+                      data-row-id={row.original.id}
                       style={{ height: rowHeight }}
                       onClick={(e) => {
                         if (enableSelection && e.shiftKey && onSelectedIdsChange) {

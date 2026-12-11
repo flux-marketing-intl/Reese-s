@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
+import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -14,6 +15,7 @@ import {
   Rows3,
   Search,
   Sparkles,
+  Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -112,6 +114,8 @@ export function RawPostsPage() {
   const [drawerPost, setDrawerPost] = useState<RawPost | null>(null);
   const [convertPost, setConvertPost] = useState<RawPost | null>(null);
   const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
+  const [deletePostIds, setDeletePostIds] = useState<number[] | null>(null);
+  const [deletingPosts, setDeletingPosts] = useState(false);
   const [classifying, setClassifying] = useState(false);
   const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
   const [movingWrongPosts, setMovingWrongPosts] = useState(false);
@@ -517,6 +521,44 @@ export function RawPostsPage() {
     }
     toast(`Status set to ${nextStatus}`);
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!isAdmin || !deletePostIds || deletePostIds.length === 0 || deletingPosts) return;
+    setDeletingPosts(true);
+    const { error } = await supabase.from('raw_posts').delete().in('id', deletePostIds);
+    setDeletingPosts(false);
+
+    if (error) {
+      toast(error.message, 'error');
+      return;
+    }
+
+    const deletedSet = new Set(deletePostIds);
+    if (drawerPost && deletedSet.has(drawerPost.id)) {
+      setDrawerPost(null);
+      if (searchParams.has('openId')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('openId');
+        setSearchParams(next, { replace: true });
+      }
+    }
+
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set(prev);
+      deletePostIds.forEach((id) => next.delete(id));
+      return next;
+    });
+
+    const count = deletePostIds.length;
+    setDeletePostIds(null);
+    toast(`Deleted ${count} ${count === 1 ? 'raw post' : 'raw posts'}`);
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_filter_options'] });
+    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
   };
 
   // AI classification (supports next_pending batch and explicit row selection)
@@ -970,6 +1012,17 @@ export function RawPostsPage() {
                   <span>Convert to Initial Lead</span>
                 </Button>
               )}
+
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => setDeletePostIds(selectedArray)}
+                >
+                  <Trash2 size={13} strokeWidth={1.5} />
+                  <span>Delete ({selectedArray.length})</span>
+                </Button>
+              )}
             </div>
           </div>
         ) : (
@@ -1392,6 +1445,16 @@ export function RawPostsPage() {
                 <UserPlus size={13} strokeWidth={1.5} />
                 <span>Convert to Lead</span>
               </Button>
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  aria-label="Delete raw post"
+                  onClick={() => setDeletePostIds([drawerPost.id])}
+                >
+                  <Trash2 size={13} strokeWidth={1.5} />
+                </Button>
+              )}
             </>
           )
         }
@@ -1682,6 +1745,52 @@ export function RawPostsPage() {
           void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
         }}
       />
+
+      {/* Admin Delete Confirm Dialog */}
+      <Dialog.Root
+        open={Boolean(deletePostIds && deletePostIds.length > 0)}
+        onOpenChange={(open) => {
+          if (!open && !deletingPosts) setDeletePostIds(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Content
+            aria-label="Confirm raw post deletion"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            style={{ boxShadow: 'var(--shadow-float)' }}
+          >
+            <Dialog.Title className="text-[14px] font-semibold">
+              {deletePostIds && deletePostIds.length > 1
+                ? `Delete ${deletePostIds.length} Raw Posts`
+                : 'Delete Raw Post'}
+            </Dialog.Title>
+            <Dialog.Description className="mt-2 text-[12.5px] text-[var(--muted)]">
+              {deletePostIds && deletePostIds.length > 1
+                ? `Permanently delete ${deletePostIds.length} selected raw posts? This action cannot be undone.`
+                : 'Permanently delete this raw post? This action cannot be undone.'}
+            </Dialog.Description>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={deletingPosts}
+                onClick={() => setDeletePostIds(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={deletingPosts}
+                onClick={() => void handleDeleteConfirm()}
+              >
+                {deletingPosts ? 'Deleting...' : 'Delete'}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }
