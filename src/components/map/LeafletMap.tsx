@@ -94,8 +94,8 @@ export default function LeafletMap({
           center={[account.latitude, account.longitude]}
           radius={FIFTY_MILES_IN_METERS}
           pathOptions={{
-            color: account.launched_today ? '#58723E' : '#7A7167',
-            fillColor: account.launched_today ? '#58723E' : '#7A7167',
+            color: account.launched_today ? '#16A34A' : '#64748B',
+            fillColor: account.launched_today ? '#16A34A' : '#64748B',
             fillOpacity: 0.14,
             weight: 2,
           }}
@@ -135,9 +135,9 @@ export default function LeafletMap({
             center={[tempPin.lat, tempPin.lng]}
             radius={FIFTY_MILES_IN_METERS}
             pathOptions={{
-              color: '#9E4A42',
-              fillColor: '#9E4A42',
-              fillOpacity: 0.18,
+              color: '#2563EB',
+              fillColor: '#2563EB',
+              fillOpacity: 0.16,
               weight: 2,
             }}
           />
@@ -165,15 +165,15 @@ function CoveragePopup({ account }: { account: PlacedAccount }) {
         : 'No priority';
 
   return (
-    <div className="text-[12px] min-w-[185px] space-y-1.5">
+    <div className="text-[12.5px] min-w-[195px] space-y-2">
       <div>
-        <div className="text-[10px] uppercase tracking-wide opacity-65">Account name</div>
+        <div className="text-[11px] font-medium opacity-65">Account name</div>
         <div className="font-semibold">{account.name}</div>
-        <div className="font-mono text-[11px] opacity-70">ID: {account.ix_profile_id}</div>
+        <div className="font-mono-tabular text-[11px] opacity-70">ID: {account.ix_profile_id}</div>
       </div>
 
       <div>
-        <div className="text-[10px] uppercase tracking-wide opacity-65">Account area</div>
+        <div className="text-[11px] font-medium opacity-65">Account area</div>
         <div>{account.area || '—'}</div>
       </div>
 

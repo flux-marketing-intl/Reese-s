@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPin } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
 import type { BrowserProfile, LaunchHistoryEntry } from '../types/database';
@@ -234,21 +234,21 @@ export function MapPage() {
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)] leading-tight">
             Coverage Map
           </h1>
-          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+          <div className="mt-1 font-mono-tabular text-[12px] text-[var(--muted)]">
             {`${fullRadiusCount} radii · ${coveredToday} covered today · ${missingToday} missing · ${priorityProfiles.length} profiles (PKT ${todayKey})`}
-          </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[12px]">
+        <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
           <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
             <span
               aria-hidden="true"
-              className="inline-block h-[6px] w-[6px] rounded-full"
+              className="inline-block h-[7px] w-[7px] rounded-full"
               style={{ backgroundColor: 'var(--status-olive)' }}
             />
             <span>Covered today</span>
@@ -256,17 +256,17 @@ export function MapPage() {
           <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
             <span
               aria-hidden="true"
-              className="inline-block h-[6px] w-[6px] rounded-full"
+              className="inline-block h-[7px] w-[7px] rounded-full"
               style={{ backgroundColor: 'var(--status-stone)' }}
             />
             <span>Missing today</span>
           </span>
-          <label className="inline-flex items-center gap-2 pl-3 border-l border-[var(--hairline)] text-[var(--text)] cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 pl-4 border-l border-[var(--hairline)] text-[var(--text)] font-medium cursor-pointer select-none">
             <input
               type="checkbox"
               checked={visuals}
               onChange={toggleVisuals}
-              className="h-3.5 w-3.5 rounded-[3px] accent-[var(--accent)]"
+              className="h-3.5 w-3.5 rounded accent-[var(--accent)] cursor-pointer"
             />
             <span>Map visuals</span>
           </label>
@@ -274,8 +274,8 @@ export function MapPage() {
       </div>
 
       {/* Mode Tabs */}
-      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Map coverage views" className="flex items-center gap-4 min-w-max">
+      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Map coverage views" className="flex items-center gap-5 min-w-max">
           {MAP_MODES.map((tab) => {
             const isActive = radiusMode === tab.id;
             return (
@@ -285,15 +285,17 @@ export function MapPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => changeRadiusMode(tab.id)}
-                className={`relative py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
-                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                className={`relative py-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'text-[var(--accent)] font-semibold'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 <span>{tab.label}</span>
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
                   />
                 )}
               </button>
@@ -302,136 +304,147 @@ export function MapPage() {
         </div>
       </div>
 
-      {/* Main Split Work Surface */}
-      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[var(--hairline)] overflow-y-auto lg:overflow-hidden">
-        {/* Left: Interactive Map */}
-        <div className="lg:col-span-3 flex flex-col min-h-[380px] lg:min-h-0 bg-[var(--bg)]">
-          <div className="flex-1 min-h-0 relative">
-            {!visuals ? (
-              <div className="flex h-full min-h-[340px] flex-col items-center justify-center p-6 text-center bg-[var(--bg)]">
-                <div className="text-[13px] font-medium text-[var(--text)]">Map visuals are off</div>
-                <div className="mt-1 text-[12px] text-[var(--muted)]">
-                  Enable &quot;Map visuals&quot; above to load OpenStreetMap tiles and 50-mile circles.
+      {/* Framed Main Split Work Surface */}
+      <div className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto lg:overflow-hidden flex flex-col">
+        <div
+          className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[var(--hairline)] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] overflow-hidden"
+          style={{ boxShadow: 'var(--shadow-xs)' }}
+        >
+          {/* Left: Interactive Map */}
+          <div className="lg:col-span-3 flex flex-col min-h-[380px] lg:min-h-0 bg-[var(--surface)]">
+            <div className="flex-1 min-h-0 relative">
+              {!visuals ? (
+                <div className="flex h-full min-h-[340px] flex-col items-center justify-center p-8 text-center bg-[var(--surface-subtle)]/50">
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] border border-[var(--hairline)] text-[var(--muted)] mb-3">
+                    <MapPin size={18} strokeWidth={1.75} />
+                  </span>
+                  <div className="text-[14px] font-semibold text-[var(--text)]">
+                    Map visuals are paused
+                  </div>
+                  <div className="mt-1 max-w-sm text-[12.5px] text-[var(--muted)]">
+                    Enable &quot;Map visuals&quot; above to load OpenStreetMap tiles and 50-mile coverage
+                    radii.
+                  </div>
+                </div>
+              ) : profilesQuery.isLoading || !LeafletMap ? (
+                <div className="flex h-full min-h-[340px] items-center justify-center text-[13px] text-[var(--muted)]">
+                  Loading map...
+                </div>
+              ) : (
+                <LeafletMap
+                  placed={placed}
+                  visuals={visuals}
+                  radiusMode={radiusMode}
+                  tempPin={tempPin}
+                  onMapClick={(lat, lng) => setTempPin({ lat, lng })}
+                />
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface-subtle)]/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+              <span>
+                {visuals
+                  ? 'Click anywhere on the map to drop a temporary 50-mile radius pin. Resets at 00:00 PKT.'
+                  : 'Turn map visuals on to inspect coverage circles and profile pins.'}
+              </span>
+              {tempPin && (
+                <button
+                  type="button"
+                  onClick={() => setTempPin(null)}
+                  className="font-medium text-[var(--status-brick)] hover:underline cursor-pointer"
+                >
+                  Clear temporary radius
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Coverage by Area */}
+          <div className="lg:col-span-2 flex flex-col min-h-0 bg-[var(--surface)] lg:overflow-hidden">
+            <div className="shrink-0 px-4 py-3 border-b border-[var(--hairline)] bg-[var(--surface-subtle)]/60 flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[13.5px] font-semibold text-[var(--text)]">Coverage by area</div>
+                <div className="font-mono-tabular text-[11.5px] text-[var(--muted)] mt-0.5">
+                  {coveredToday} covered · {missingToday} missing · {coverage.length} areas
                 </div>
               </div>
-            ) : profilesQuery.isLoading || !LeafletMap ? (
-              <div className="flex h-full min-h-[340px] items-center justify-center text-[12.5px] text-[var(--muted)]">
-                Loading map...
+              {coverage.length > 0 && (
+                <div className="flex items-center gap-1 lg:hidden">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label="Scroll coverage areas left"
+                    onClick={() => scrollCoverage(-1)}
+                  >
+                    <ChevronLeft size={14} strokeWidth={1.75} />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label="Scroll coverage areas right"
+                    onClick={() => scrollCoverage(1)}
+                  >
+                    <ChevronRight size={14} strokeWidth={1.75} />
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {coverage.length === 0 ? (
+              <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
+                No profiles with coordinates in this view.
               </div>
             ) : (
-              <LeafletMap
-                placed={placed}
-                visuals={visuals}
-                radiusMode={radiusMode}
-                tempPin={tempPin}
-                onMapClick={(lat, lng) => setTempPin({ lat, lng })}
-              />
-            )}
-          </div>
-
-          <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--bg)] px-3 md:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
-            <span>
-              {visuals
-                ? 'Click anywhere on the map to drop a temporary 50-mile radius pin. Resets at 00:00 PKT.'
-                : 'Turn map visuals on to inspect coverage circles and profile pins.'}
-            </span>
-            {tempPin && (
-              <button
-                type="button"
-                onClick={() => setTempPin(null)}
-                className="text-[var(--status-brick)] hover:underline cursor-pointer"
+              <div
+                ref={coverageScrollerRef}
+                className="flex-1 min-h-0 flex lg:flex-col overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto divide-x lg:divide-x-0 lg:divide-y divide-[var(--hairline)]"
               >
-                Clear temporary radius
-              </button>
+                {coverage.map(([area, counts]) => {
+                  const covered = counts.covered > 0;
+                  const percent =
+                    counts.total > 0 ? Math.round((counts.covered / counts.total) * 100) : 0;
+                  return (
+                    <div
+                      key={area}
+                      className="min-w-[220px] lg:min-w-0 px-4 py-3 shrink-0 hover:bg-[var(--surface-hover)] transition-ui"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[13px] text-[var(--text)] truncate" title={area}>
+                          {area}
+                        </span>
+                        <span
+                          className="font-mono-tabular text-[12px] font-semibold shrink-0"
+                          style={{ color: covered ? 'var(--status-olive)' : 'var(--muted)' }}
+                        >
+                          {percent}%
+                        </span>
+                      </div>
+
+                      <div className="mt-2 h-1.5 w-full bg-[var(--hairline)] overflow-hidden rounded-full">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${percent}%`,
+                            backgroundColor: covered ? 'var(--status-olive)' : 'var(--status-stone)',
+                          }}
+                        />
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                        <span>
+                          {counts.covered}/{counts.total} covered
+                        </span>
+                        <span>
+                          {counts.launches} {counts.launches === 1 ? 'launch' : 'launches'} ·{' '}
+                          {counts.total - counts.covered} missing
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
-        </div>
-
-        {/* Right: Coverage by Area */}
-        <div className="lg:col-span-2 flex flex-col min-h-0 bg-[var(--bg)] lg:overflow-hidden">
-          <div className="shrink-0 px-3 md:px-4 py-2.5 border-b border-[var(--hairline)] flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[13px] font-semibold text-[var(--text)]">Coverage by area</div>
-              <div className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
-                {coveredToday} covered · {missingToday} missing · {coverage.length} areas
-              </div>
-            </div>
-            {coverage.length > 0 && (
-              <div className="flex items-center gap-1 lg:hidden">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label="Scroll coverage areas left"
-                  onClick={() => scrollCoverage(-1)}
-                >
-                  <ChevronLeft size={14} strokeWidth={1.5} />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label="Scroll coverage areas right"
-                  onClick={() => scrollCoverage(1)}
-                >
-                  <ChevronRight size={14} strokeWidth={1.5} />
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {coverage.length === 0 ? (
-            <div className="px-4 py-6 text-[12.5px] text-[var(--muted)]">
-              No profiles with coordinates in this view.
-            </div>
-          ) : (
-            <div
-              ref={coverageScrollerRef}
-              className="flex-1 min-h-0 flex lg:flex-col overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto divide-x lg:divide-x-0 lg:divide-y divide-[var(--hairline)]"
-            >
-              {coverage.map(([area, counts]) => {
-                const covered = counts.covered > 0;
-                const percent =
-                  counts.total > 0 ? Math.round((counts.covered / counts.total) * 100) : 0;
-                return (
-                  <div
-                    key={area}
-                    className="min-w-[200px] lg:min-w-0 px-3 md:px-4 py-2.5 shrink-0 hover:bg-[var(--surface-hover)]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[12.5px] text-[var(--text)] truncate" title={area}>
-                        {area}
-                      </span>
-                      <span
-                        className="font-mono-tabular text-[12px] font-medium shrink-0"
-                        style={{ color: covered ? 'var(--status-olive)' : 'var(--muted)' }}
-                      >
-                        {percent}%
-                      </span>
-                    </div>
-
-                    <div className="mt-1.5 h-1.5 w-full bg-[var(--hairline)] overflow-hidden rounded-[2px]">
-                      <div
-                        className="h-full transition-all duration-300"
-                        style={{
-                          width: `${percent}%`,
-                          backgroundColor: covered ? 'var(--status-olive)' : 'var(--status-stone)',
-                        }}
-                      />
-                    </div>
-
-                    <div className="mt-1.5 flex items-center justify-between font-mono-tabular text-[11px] text-[var(--muted)]">
-                      <span>
-                        {counts.covered}/{counts.total} covered
-                      </span>
-                      <span>
-                        {counts.launches} {counts.launches === 1 ? 'launch' : 'launches'} ·{' '}
-                        {counts.total - counts.covered} missing
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
       </div>
     </div>

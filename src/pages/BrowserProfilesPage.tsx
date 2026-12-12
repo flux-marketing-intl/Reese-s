@@ -499,7 +499,7 @@ export function BrowserProfilesPage() {
               onChange={(e) =>
                 void handleUpdatePriority(row.original, e.target.value as ProfilePriority)
               }
-              className="h-6 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-1.5 text-[12px] text-[var(--text)] cursor-pointer"
+              className="h-7 w-full rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[12px] text-[var(--text)] cursor-pointer focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
             >
               <option value="none">No priority</option>
               <option value="first">1st Priority</option>
@@ -568,18 +568,18 @@ export function BrowserProfilesPage() {
                 setEditingProfile(row.original);
                 setFormOpen(true);
               }}
-              className="p-1.5 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
             >
-              <Pencil size={13} strokeWidth={1.5} />
+              <Pencil size={13} strokeWidth={1.75} />
             </button>
             {isAdmin && (
               <button
                 type="button"
                 aria-label={`Delete ${row.original.profile_name}`}
                 onClick={() => void handleDelete(row.original)}
-                className="p-1.5 rounded-[4px] text-[var(--muted)] hover:text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
               >
-                <Trash2 size={13} strokeWidth={1.5} />
+                <Trash2 size={13} strokeWidth={1.75} />
               </button>
             )}
           </div>
@@ -594,9 +594,9 @@ export function BrowserProfilesPage() {
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
             Browser Profiles
           </h1>
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -607,16 +607,16 @@ export function BrowserProfilesPage() {
         <button
           type="button"
           onClick={() => setHowToOpen(true)}
-          className="inline-flex items-center gap-1 text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
         >
-          <Info size={13} strokeWidth={1.5} />
+          <Info size={14} strokeWidth={1.75} />
           <span>How to find ixBrowser ID</span>
         </button>
       </div>
 
       {/* Section Tabs */}
-      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Browser profile views" className="flex items-center gap-4 min-w-max">
+      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Browser profile views" className="flex items-center gap-5 min-w-max">
           {(
             [
               ['all', 'All Profiles', profileCounts.all],
@@ -639,20 +639,26 @@ export function BrowserProfilesPage() {
                   setProfileView(id);
                   setSelectedIds(new Set());
                 }}
-                className={`relative flex items-center gap-1.5 py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
-                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'font-semibold text-[var(--accent)]'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 <span>{label}</span>
                 {count !== undefined && (
-                  <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                  <span
+                    className={`font-mono-tabular text-[11.5px] ${
+                      isActive ? 'text-[var(--accent)]/80' : 'text-[var(--muted)]'
+                    }`}
+                  >
                     {count.toLocaleString()}
                   </span>
                 )}
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
                   />
                 )}
               </button>
@@ -663,31 +669,31 @@ export function BrowserProfilesPage() {
 
       {/* Toolbar (hidden inside Performance tab which has its own range controls) */}
       {profileView !== 'performance' && (
-        <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-b border-[var(--hairline)]">
+        <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
           {selectedArray.length > 0 && isAdmin ? (
-            <div className="flex items-center gap-2 w-full justify-between">
+            <div className="flex items-center gap-2 w-full justify-between rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-selected)] px-3.5 py-2">
               <div className="flex items-center gap-2">
-                <span className="font-mono-tabular text-[12px] font-medium">
+                <span className="font-mono-tabular text-[12.5px] font-semibold text-[var(--accent)]">
                   {selectedArray.length} selected
                 </span>
                 <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
                   Clear
                 </Button>
                 <Button size="sm" variant="danger" onClick={() => void handleDeleteSelected()}>
-                  <Trash2 size={13} strokeWidth={1.5} />
+                  <Trash2 size={13} strokeWidth={1.75} />
                   <span>Delete {selectedArray.length}</span>
                 </Button>
               </div>
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                 {profileView !== 'groups' && (
                   <>
                     <div className="relative w-full sm:w-64">
                       <Search
                         size={14}
-                        strokeWidth={1.5}
+                        strokeWidth={1.75}
                         className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                       />
                       <input
@@ -697,7 +703,7 @@ export function BrowserProfilesPage() {
                         onChange={(e) => setSearchInput(e.target.value)}
                         placeholder="Search name, ixBrowser ID, area (/)"
                         aria-label="Search browser profiles"
-                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+                        className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       />
                     </div>
 
@@ -707,16 +713,16 @@ export function BrowserProfilesPage() {
                         aria-label="Filter by added date"
                         value={addedDateFilter}
                         onChange={(e) => setAddedDateFilter(e.target.value)}
-                        className="h-7 max-md:h-10 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 font-mono-tabular text-[11.5px]"
+                        className="h-8 max-md:h-10 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 font-mono-tabular text-[12px] text-[var(--text)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       />
                       {addedDateFilter && (
                         <button
                           type="button"
                           onClick={() => setAddedDateFilter('')}
                           aria-label="Clear added date filter"
-                          className="p-1 text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                          className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
                         >
-                          <X size={13} strokeWidth={1.5} />
+                          <X size={13} strokeWidth={1.75} />
                         </button>
                       )}
                     </div>
@@ -909,13 +915,13 @@ export function BrowserProfilesPage() {
                 </button>
               </div>
               <div>
-                <div className="text-[11px] text-[var(--muted)] mb-1">Priority</div>
+                <div className="text-[11.5px] font-medium text-[var(--muted)] mb-1">Priority</div>
                 <select
                   value={drawerProfile.profile_priority}
                   onChange={(e) =>
                     void handleUpdatePriority(drawerProfile, e.target.value as ProfilePriority)
                   }
-                  className="h-7 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                 >
                   <option value="none">No priority</option>
                   <option value="first">1st Priority</option>

@@ -28,9 +28,13 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
   };
 
   return (
-    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--bg)] px-3 md:px-4 py-1.5 text-[12px] text-[var(--muted)]">
-      <div className="font-mono-tabular">
-        {totalCount.toLocaleString()} total · Page {page} of {totalPages}
+    <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hairline)] bg-[var(--surface)] px-4 md:px-6 py-2 text-[12.5px] text-[var(--muted)]">
+      <div className="font-mono-tabular text-[12px]">
+        <span className="font-medium text-[var(--text)]">{totalCount.toLocaleString()}</span> total
+        <span aria-hidden="true" className="mx-1.5 text-[var(--border-strong)]">
+          ·
+        </span>
+        Page <span className="font-medium text-[var(--text)]">{page}</span> of {totalPages}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -41,21 +45,21 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
           onClick={() => onPageChange(page - 1)}
           aria-label="Previous page"
         >
-          <ChevronLeft size={14} strokeWidth={1.5} />
+          <ChevronLeft size={14} strokeWidth={1.75} />
           <span className="hidden sm:inline">Prev</span>
         </Button>
 
-        <div className="hidden sm:flex items-center gap-0.5">
+        <div className="hidden sm:flex items-center gap-1">
           {start > 1 && (
             <>
               <button
                 type="button"
                 onClick={() => onPageChange(1)}
-                className="h-7 min-w-[28px] rounded-[4px] px-1.5 font-mono-tabular text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="h-8 min-w-[32px] rounded-lg px-2 font-mono-tabular text-[12px] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
               >
                 1
               </button>
-              {start > 2 && <span className="px-1">…</span>}
+              {start > 2 && <span className="px-1 text-[var(--muted)]">…</span>}
             </>
           )}
           {pageNumbers.map((num) => (
@@ -63,10 +67,10 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
               key={num}
               type="button"
               onClick={() => onPageChange(num)}
-              className={`h-7 min-w-[28px] rounded-[4px] px-1.5 font-mono-tabular text-[12px] cursor-pointer ${
+              className={`h-8 min-w-[32px] rounded-lg px-2 font-mono-tabular text-[12px] transition-ui cursor-pointer ${
                 num === page
-                  ? 'border border-[var(--accent)] text-[var(--text)] font-medium'
-                  : 'hover:bg-[var(--surface-hover)] text-[var(--muted)]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-text)] font-semibold shadow-[var(--shadow-xs)]'
+                  : 'hover:bg-[var(--surface-hover)] text-[var(--muted)] hover:text-[var(--text)]'
               }`}
             >
               {num}
@@ -74,11 +78,11 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
           ))}
           {end < totalPages && (
             <>
-              {end < totalPages - 1 && <span className="px-1">…</span>}
+              {end < totalPages - 1 && <span className="px-1 text-[var(--muted)]">…</span>}
               <button
                 type="button"
                 onClick={() => onPageChange(totalPages)}
-                className="h-7 min-w-[28px] rounded-[4px] px-1.5 font-mono-tabular text-[12px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="h-8 min-w-[32px] rounded-lg px-2 font-mono-tabular text-[12px] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
               >
                 {totalPages}
               </button>
@@ -94,7 +98,7 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
           aria-label="Next page"
         >
           <span className="hidden sm:inline">Next</span>
-          <ChevronRight size={14} strokeWidth={1.5} />
+          <ChevronRight size={14} strokeWidth={1.75} />
         </Button>
 
         <form onSubmit={handleJump} className="flex items-center gap-1 ml-1">
@@ -109,7 +113,7 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
             value={jumpInput}
             onChange={(e) => setJumpInput(e.target.value)}
             placeholder="Go to"
-            className="h-7 max-md:h-10 w-16 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 font-mono-tabular text-[12px] text-[var(--text)] placeholder:text-[var(--muted)]"
+            className="h-8 max-md:h-10 w-18 rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 font-mono-tabular text-[12px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
           />
         </form>
       </div>

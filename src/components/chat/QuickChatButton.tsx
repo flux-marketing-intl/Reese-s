@@ -14,10 +14,6 @@ interface QuickChatButtonProps {
   className?: string;
 }
 
-/**
- * Opens a floating chat for one person. Shows a dot when the contact sent the newest
- * message and the chat has not been opened since. Non-US numbers get a disabled button.
- */
 export function QuickChatButton({ phone, name, showTime = true, className = '' }: QuickChatButtonProps) {
   const { openChat } = useChat();
   const e164 = normalizeUsPhone(phone);
@@ -30,9 +26,9 @@ export function QuickChatButton({ phone, name, showTime = true, className = '' }
       <span
         title="Quick Chat supports US numbers only"
         aria-label="Quick Chat unavailable: not a US number"
-        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-[var(--muted)] opacity-40 ${className}`}
+        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--muted)] opacity-40 ${className}`}
       >
-        <MessageSquare size={14} strokeWidth={1.5} />
+        <MessageSquare size={14} strokeWidth={1.75} />
       </span>
     );
   }
@@ -49,12 +45,12 @@ export function QuickChatButton({ phone, name, showTime = true, className = '' }
         e.stopPropagation();
         openChat({ phone: e164, name });
       }}
-      className={`relative inline-flex h-6 shrink-0 items-center gap-1 rounded-[4px] px-1.5 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui ${
-        unread ? 'text-[var(--accent)]' : ''
+      className={`relative inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui ${
+        unread ? 'bg-[var(--accent-subtle)] text-[var(--accent)]' : ''
       } ${className}`}
     >
-      <MessageSquare size={14} strokeWidth={unread ? 2 : 1.5} />
-      {age && <span className="font-mono-tabular text-[10.5px]">{age}</span>}
+      <MessageSquare size={14} strokeWidth={unread ? 2 : 1.75} />
+      {age && <span className="font-mono-tabular text-[11px]">{age}</span>}
       {unread && (
         <span
           aria-hidden="true"

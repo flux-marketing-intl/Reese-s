@@ -110,28 +110,30 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Add Initial Lead"
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(480px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">Add Initial Lead</Dialog.Title>
+          <div className="flex items-center justify-between pb-3.5 border-b border-[var(--hairline)]">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
+              Add Initial Lead
+            </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
-                <X size={14} strokeWidth={1.5} />
+                <X size={15} strokeWidth={1.75} />
               </button>
             </Dialog.Close>
           </div>
 
-          <div className="mt-3 space-y-3">
+          <div className="mt-4 space-y-3.5">
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+              <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
                 Cust Name
               </label>
               <Input
@@ -143,16 +145,16 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <label className="block text-[12px] font-medium text-[var(--muted)]">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
                   Phone Number
                 </label>
                 <button
                   type="button"
                   onClick={() => setExtraPhones((prev) => [...prev, ''])}
-                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                 >
-                  <Plus size={12} strokeWidth={1.5} />
+                  <Plus size={12} strokeWidth={2} />
                   <span>Add extra phone</span>
                 </button>
               </div>
@@ -188,16 +190,16 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
                         onClick={() =>
                           setExtraPhones((prev) => prev.filter((_, i) => i !== idx))
                         }
-                        className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                        className="inline-flex h-9 w-9 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
                       >
-                        <X size={13} strokeWidth={1.5} />
+                        <X size={14} strokeWidth={1.75} />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
               {duplicateMatch && (
-                <div className="mt-1.5 rounded-[4px] border border-[var(--status-ochre)] bg-[var(--bg)] px-2.5 py-2 text-[12px]">
+                <div className="mt-2 rounded-lg border border-[var(--status-ochre)]/40 bg-[var(--status-ochre)]/8 px-3 py-2.5 text-[12.5px]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span>
                       Existing lead with this phone: <strong>{duplicateMatch.cust_name}</strong>

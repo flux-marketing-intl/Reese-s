@@ -83,28 +83,28 @@ export function TechnicianDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label={isEdit ? 'Edit Technician' : 'Add Technician'}
-          className="fixed left-1/2 top-1/2 z-50 w-[min(480px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(500px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">
+          <div className="flex items-center justify-between pb-3.5 border-b border-[var(--hairline)]">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               {isEdit ? 'Edit Technician' : 'Add Technician'}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
-                <X size={14} strokeWidth={1.5} />
+                <X size={15} strokeWidth={1.75} />
               </button>
             </Dialog.Close>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-3 space-y-3">
+          <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">

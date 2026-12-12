@@ -859,9 +859,9 @@ export function RawPostsPage() {
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
             Raw Posts
           </h1>
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -872,9 +872,9 @@ export function RawPostsPage() {
         </div>
 
         {autoStatus && (
-          <div className="font-mono-tabular text-[11.5px]">
+          <div className="font-mono-tabular text-[12px]">
             {autoStatus.disabled_by_failures ? (
-              <span style={{ color: 'var(--status-brick)' }}>
+              <span className="font-medium" style={{ color: 'var(--status-brick)' }}>
                 Auto AI paused after repeated failures
                 {isAdmin ? (
                   <>
@@ -917,8 +917,8 @@ export function RawPostsPage() {
       </div>
 
       {/* Section Tabs */}
-      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-4 min-w-max">
+      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-5 min-w-max">
           {RAW_POST_SECTIONS.map((sec) => {
             const isActive = activeSection === sec;
             const count = summary?.sections?.[sec];
@@ -929,18 +929,24 @@ export function RawPostsPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => setActiveSection(sec)}
-                className={`relative flex items-center gap-1.5 py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
-                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'font-semibold text-[var(--accent)]'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 <span>{sec}</span>
-                <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                <span
+                  className={`font-mono-tabular text-[11.5px] ${
+                    isActive ? 'text-[var(--accent)]/80' : 'text-[var(--muted)]'
+                  }`}
+                >
                   {count !== undefined ? count.toLocaleString() : '—'}
                 </span>
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
                   />
                 )}
               </button>
@@ -950,11 +956,11 @@ export function RawPostsPage() {
       </div>
 
       {/* Toolbar OR Bulk Action Bar */}
-      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+      <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
         {selectedArray.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+          <div className="flex flex-wrap items-center gap-2 w-full justify-between rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-selected)] px-3.5 py-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono-tabular text-[12px] font-medium text-[var(--text)]">
+              <span className="font-mono-tabular text-[12.5px] font-semibold text-[var(--accent)]">
                 {selectedArray.length} selected
               </span>
               <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
@@ -965,21 +971,21 @@ export function RawPostsPage() {
                 <DropdownMenu.Trigger asChild>
                   <Button size="sm" variant="secondary">
                     <span>Move to…</span>
-                    <ChevronDown size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                    <ChevronDown size={13} strokeWidth={1.75} className="text-[var(--muted)]" />
                   </Button>
                 </DropdownMenu.Trigger>
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content
                     align="start"
-                    sideOffset={4}
-                    className="z-50 min-w-[170px] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-1 text-[12.5px]"
+                    sideOffset={6}
+                    className="z-50 min-w-[180px] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5 text-[12.5px]"
                     style={{ boxShadow: 'var(--shadow-float)' }}
                   >
                     {RAW_POST_SECTIONS.map((sec) => (
                       <DropdownMenu.Item
                         key={sec}
                         onSelect={() => void handleMoveToSection(selectedArray, sec)}
-                        className="rounded-[4px] px-2.5 py-1.5 max-md:py-2.5 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)]"
+                        className="rounded-lg px-2.5 py-2 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)] transition-ui"
                       >
                         {sec}
                       </DropdownMenu.Item>
@@ -994,7 +1000,7 @@ export function RawPostsPage() {
                 disabled={classifying}
                 onClick={() => void handleRunAiClassification('selected')}
               >
-                <Sparkles size={13} strokeWidth={1.5} />
+                <Sparkles size={13} strokeWidth={1.75} />
                 <span>
                   {classifying
                     ? (checkingLabel ?? 'Checking…')
@@ -1008,7 +1014,7 @@ export function RawPostsPage() {
                   variant="secondary"
                   onClick={() => setConvertPost(selectedRows[0])}
                 >
-                  <UserPlus size={13} strokeWidth={1.5} />
+                  <UserPlus size={13} strokeWidth={1.75} />
                   <span>Convert to Initial Lead</span>
                 </Button>
               )}
@@ -1019,7 +1025,7 @@ export function RawPostsPage() {
                   variant="danger"
                   onClick={() => setDeletePostIds(selectedArray)}
                 >
-                  <Trash2 size={13} strokeWidth={1.5} />
+                  <Trash2 size={13} strokeWidth={1.75} />
                   <span>Delete ({selectedArray.length})</span>
                 </Button>
               )}
@@ -1027,11 +1033,11 @@ export function RawPostsPage() {
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
               <div className="relative w-full sm:w-64">
                 <Search
                   size={14}
-                  strokeWidth={1.5}
+                  strokeWidth={1.75}
                   className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
                 />
                 <input
@@ -1041,7 +1047,7 @@ export function RawPostsPage() {
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Search posts, name, account (/)"
                   aria-label="Search raw posts"
-                  className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+                  className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                 />
               </div>
 
@@ -1049,10 +1055,10 @@ export function RawPostsPage() {
               <Popover.Root>
                 <Popover.Trigger asChild>
                   <Button size="sm" variant="secondary">
-                    <Filter size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                    <Filter size={13} strokeWidth={1.75} className="text-[var(--muted)]" />
                     <span>Filters</span>
                     {activeFiltersCount > 0 && (
-                      <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
+                      <span className="font-mono-tabular text-[11.5px] font-semibold text-[var(--accent)]">
                         {activeFiltersCount}
                       </span>
                     )}
@@ -1062,7 +1068,7 @@ export function RawPostsPage() {
                   <Popover.Content
                     align="start"
                     sideOffset={6}
-                    className="z-50 w-[min(320px,calc(100vw-24px))] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-3 space-y-2.5 text-[12px]"
+                    className="z-50 w-[min(328px,calc(100vw-24px))] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5 space-y-3 text-[12.5px]"
                     style={{ boxShadow: 'var(--shadow-float)' }}
                   >
                     <div className="flex items-center justify-between">
@@ -1087,14 +1093,14 @@ export function RawPostsPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Status</label>
+                      <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Status</label>
                       <select
                         value={statusFilter}
                         onChange={(e) => {
                           setStatusFilter(e.target.value);
                           resetPage();
                         }}
-                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                        className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       >
                         <option value="">All statuses</option>
                         {RAW_POST_STATUSES.map((s) => (
@@ -1106,14 +1112,14 @@ export function RawPostsPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                      <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Area</label>
                       <select
                         value={areaFilter}
                         onChange={(e) => {
                           setAreaFilter(e.target.value);
                           resetPage();
                         }}
-                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                        className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       >
                         <option value="">All areas</option>
                         {(filterOptionsQuery.data?.areas ?? []).map((a) => (
@@ -1125,14 +1131,14 @@ export function RawPostsPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Keyword</label>
+                      <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Keyword</label>
                       <select
                         value={keywordFilter}
                         onChange={(e) => {
                           setKeywordFilter(e.target.value);
                           resetPage();
                         }}
-                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                        className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       >
                         <option value="">All keywords</option>
                         {(filterOptionsQuery.data?.keywords ?? []).map((k) => (
@@ -1144,14 +1150,14 @@ export function RawPostsPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-[11px] text-[var(--muted)]">Account</label>
+                      <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Account</label>
                       <select
                         value={accountFilter}
                         onChange={(e) => {
                           setAccountFilter(e.target.value);
                           resetPage();
                         }}
-                        className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                        className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       >
                         <option value="">All accounts</option>
                         {(filterOptionsQuery.data?.accounts ?? []).map((ac) => (
@@ -1164,7 +1170,7 @@ export function RawPostsPage() {
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="mb-1 block text-[11px] text-[var(--muted)]">From</label>
+                        <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">From</label>
                         <input
                           type="date"
                           value={dateFrom}
@@ -1172,11 +1178,11 @@ export function RawPostsPage() {
                             setDateFrom(e.target.value);
                             resetPage();
                           }}
-                          className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-1.5 font-mono-tabular text-[11.5px]"
+                          className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2 font-mono-tabular text-[12px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] text-[var(--muted)]">To</label>
+                        <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">To</label>
                         <input
                           type="date"
                           value={dateTo}
@@ -1184,7 +1190,7 @@ export function RawPostsPage() {
                             setDateTo(e.target.value);
                             resetPage();
                           }}
-                          className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-1.5 font-mono-tabular text-[11.5px]"
+                          className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2 font-mono-tabular text-[12px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1240,11 +1246,11 @@ export function RawPostsPage() {
                     setStatusFilter('');
                     resetPage();
                   }}
-                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                  className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
                 >
                   <span className="text-[var(--muted)]">Status:</span>
-                  <span>{statusFilter}</span>
-                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                  <span className="font-medium">{statusFilter}</span>
+                  <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
                 </button>
               )}
               {areaFilter && (
@@ -1254,11 +1260,11 @@ export function RawPostsPage() {
                     setAreaFilter('');
                     resetPage();
                   }}
-                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                  className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
                 >
                   <span className="text-[var(--muted)]">Area:</span>
-                  <span>{areaFilter}</span>
-                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                  <span className="font-medium">{areaFilter}</span>
+                  <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
                 </button>
               )}
               {keywordFilter && (
@@ -1268,11 +1274,11 @@ export function RawPostsPage() {
                     setKeywordFilter('');
                     resetPage();
                   }}
-                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                  className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
                 >
                   <span className="text-[var(--muted)]">Keyword:</span>
-                  <span className="font-mono-tabular">{keywordFilter}</span>
-                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                  <span className="font-mono-tabular font-medium">{keywordFilter}</span>
+                  <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
                 </button>
               )}
               {accountFilter && (
@@ -1282,11 +1288,11 @@ export function RawPostsPage() {
                     setAccountFilter('');
                     resetPage();
                   }}
-                  className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+                  className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
                 >
                   <span className="text-[var(--muted)]">Account:</span>
-                  <span>{accountFilter}</span>
-                  <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+                  <span className="font-medium">{accountFilter}</span>
+                  <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
                 </button>
               )}
             </div>
@@ -1462,9 +1468,9 @@ export function RawPostsPage() {
         {drawerPost && (
           <>
             {/* Quick Controls */}
-            <div className="grid grid-cols-2 gap-2 pb-3 border-b border-[var(--hairline)]">
+            <div className="grid grid-cols-2 gap-3 pb-4 border-b border-[var(--hairline)]">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+                <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">
                   Status
                 </label>
                 <select
@@ -1472,7 +1478,7 @@ export function RawPostsPage() {
                   onChange={(e) =>
                     void handleStatusChange(drawerPost, e.target.value as RawPostStatus)
                   }
-                  className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                 >
                   {RAW_POST_STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -1482,7 +1488,7 @@ export function RawPostsPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-[var(--muted)]">
+                <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">
                   Section
                 </label>
                 <select
@@ -1490,7 +1496,7 @@ export function RawPostsPage() {
                   onChange={(e) =>
                     void handleMoveToSection([drawerPost.id], e.target.value as RawPostSection)
                   }
-                  className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                 >
                   {RAW_POST_SECTIONS.map((sec) => (
                     <option key={sec} value={sec}>
@@ -1503,29 +1509,29 @@ export function RawPostsPage() {
 
             {/* Full Post Text */}
             <div>
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[var(--muted)]">Post Text</span>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11.5px] font-medium text-[var(--muted)]">Post Text</span>
                 <button
                   type="button"
                   onClick={() => void copyText(drawerPost.post_text, 'Post text')}
-                  className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-ui"
                 >
-                  <Copy size={12} strokeWidth={1.5} />
+                  <Copy size={12} strokeWidth={1.75} />
                   <span>Copy</span>
                 </button>
               </div>
-              <div className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-3 text-[13px] leading-relaxed whitespace-pre-wrap">
+              <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5 text-[13px] leading-relaxed whitespace-pre-wrap text-[var(--text)]">
                 {drawerPost.post_text}
               </div>
             </div>
 
             {/* Pictures */}
-            <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
-              <div className="text-[11px] font-medium text-[var(--muted)]">
+            <div className="border-t border-[var(--hairline)] pt-4 space-y-2.5">
+              <div className="text-[11.5px] font-medium text-[var(--muted)]">
                 Pictures ({drawerPost.post_images?.length ?? 0})
               </div>
               {(drawerPost.post_images?.length ?? 0) === 0 ? (
-                <div className="text-[12px] text-[var(--muted)]">No pictures attached.</div>
+                <div className="text-[12.5px] text-[var(--muted)]">No pictures attached.</div>
               ) : (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-2">
@@ -1535,7 +1541,7 @@ export function RawPostsPage() {
                         href={imgUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="block h-20 w-20 overflow-hidden rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)]"
+                        className="block h-20 w-20 overflow-hidden rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] hover:border-[var(--accent)] transition-ui"
                         title={imgUrl}
                       >
                         <img
@@ -1657,7 +1663,7 @@ export function RawPostsPage() {
                             side="top"
                             align="start"
                             sideOffset={4}
-                            className="z-50 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 py-1 font-mono-tabular text-[11.5px] text-[var(--text)]"
+                            className="z-50 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 font-mono-tabular text-[11.5px] text-[var(--text)]"
                             style={{ boxShadow: 'var(--shadow-float)' }}
                           >
                             {formatDateTime(item.created_at)}
@@ -1754,23 +1760,23 @@ export function RawPostsPage() {
         }}
       >
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-label="Confirm raw post deletion"
-            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(410px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            <Dialog.Title className="text-[14px] font-semibold">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               {deletePostIds && deletePostIds.length > 1
                 ? `Delete ${deletePostIds.length} Raw Posts`
                 : 'Delete Raw Post'}
             </Dialog.Title>
-            <Dialog.Description className="mt-2 text-[12.5px] text-[var(--muted)]">
+            <Dialog.Description className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">
               {deletePostIds && deletePostIds.length > 1
                 ? `Permanently delete ${deletePostIds.length} selected raw posts? This action cannot be undone.`
                 : 'Permanently delete this raw post? This action cannot be undone.'}
             </Dialog.Description>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <Button
                 size="sm"
                 variant="secondary"

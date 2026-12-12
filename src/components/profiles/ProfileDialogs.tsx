@@ -172,21 +172,21 @@ export function ProfileFormDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label={profile ? 'Edit ixBrowser Profile' : 'Add ixBrowser Profile'}
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(460px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               {profile ? 'Edit ixBrowser Profile' : 'Add ixBrowser Profile'}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
@@ -252,7 +252,7 @@ export function ProfileFormDialog({
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as ProfilePriority)}
-                className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
               >
                 <option value="none">No priority</option>
                 <option value="first">1st Priority</option>
@@ -403,19 +403,19 @@ export function ImportProfilesDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Import Profiles"
-          className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">Import Profiles</Dialog.Title>
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">Import Profiles</Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
@@ -428,7 +428,7 @@ export function ImportProfilesDialog({
               <select
                 value={format}
                 onChange={(e) => setFormat(e.target.value as FileFormat)}
-                className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
               >
                 <option value="xlsx">XLSX</option>
                 <option value="csv">CSV</option>
@@ -515,19 +515,19 @@ export function ExportProfilesDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Export Profiles"
-          className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">Export Profiles</Dialog.Title>
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">Export Profiles</Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
@@ -540,7 +540,7 @@ export function ExportProfilesDialog({
               <select
                 value={group}
                 onChange={(e) => setGroup(e.target.value)}
-                className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
               >
                 <option value="__all__">All profiles</option>
                 {groups.map((g) => (
@@ -555,7 +555,7 @@ export function ExportProfilesDialog({
               <select
                 value={format}
                 onChange={(e) => setFormat(e.target.value as FileFormat)}
-                className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
               >
                 <option value="xlsx">XLSX</option>
                 <option value="csv">CSV</option>
@@ -610,21 +610,21 @@ export function NoteProfileDialog({
   return (
     <Dialog.Root open={Boolean(profile)} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Profile Note"
-          className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold truncate">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em] truncate">
               Note · {profile?.profile_name}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
@@ -674,21 +674,21 @@ export function LaunchHistoryDialog({
   return (
     <Dialog.Root open={Boolean(profile)} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Recent launches"
-          className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold truncate">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em] truncate">
               Last 5 launches · {profile?.profile_name}
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>
@@ -727,21 +727,21 @@ export function HowToFindProfileIdDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="How to find ixBrowser Profile ID"
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(480px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(480px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-            <Dialog.Title className="text-[14px] font-semibold">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               How to find your ixBrowser Profile ID
             </Dialog.Title>
             <Dialog.Close asChild>
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
               >
                 <X size={14} strokeWidth={1.5} />
               </button>

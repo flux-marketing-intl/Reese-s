@@ -31,7 +31,7 @@ export function LogoMark({
         <path
           key={idx}
           d={p.d}
-          fill={p.tone === 'ink' ? 'currentColor' : 'var(--accent, #C8741A)'}
+          fill={p.tone === 'ink' ? 'currentColor' : 'var(--accent, #2563EB)'}
         />
       ))}
     </svg>
@@ -58,7 +58,7 @@ export function LogoLockup({
         <path
           key={idx}
           d={p.d}
-          fill={p.tone === 'ink' ? 'currentColor' : 'var(--accent, #C8741A)'}
+          fill={p.tone === 'ink' ? 'currentColor' : 'var(--accent, #2563EB)'}
         />
       ))}
       <path d={WORDMARK_PATH} fill="currentColor" />

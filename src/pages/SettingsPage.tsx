@@ -43,8 +43,8 @@ export function SettingsPage() {
 
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 border-b border-[var(--hairline)] flex items-baseline gap-3">
-        <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 border-b border-[var(--hairline)] flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
           Settings
         </h1>
         <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -53,8 +53,8 @@ export function SettingsPage() {
       </div>
 
       {/* Mobile horizontal tabs */}
-      <div className="shrink-0 md:hidden border-b border-[var(--hairline)] px-3 overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Settings sections" className="flex items-center gap-4 min-w-max">
+      <div className="shrink-0 md:hidden border-b border-[var(--hairline)] px-4 overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Settings sections" className="flex items-center gap-5 min-w-max">
           {SETTINGS_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -64,15 +64,17 @@ export function SettingsPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer ${
-                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                className={`relative py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'font-semibold text-[var(--accent)]'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 {tab.label}
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
                   />
                 )}
               </button>
@@ -83,7 +85,7 @@ export function SettingsPage() {
 
       <div className="flex flex-1 min-h-0">
         {/* Desktop left sub-navigation */}
-        <aside className="hidden md:flex w-[210px] shrink-0 flex-col border-r border-[var(--hairline)] p-2 gap-0.5 bg-[var(--bg)]">
+        <aside className="hidden md:flex w-[224px] shrink-0 flex-col border-r border-[var(--hairline)] p-3 gap-1 bg-[var(--surface)]">
           {SETTINGS_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -91,10 +93,10 @@ export function SettingsPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center rounded-[4px] px-2.5 py-1.5 text-left text-[12.5px] font-medium cursor-pointer transition-ui ${
+                className={`flex items-center rounded-lg px-3 py-2 text-left text-[13px] cursor-pointer transition-ui ${
                   isActive
-                    ? 'bg-[var(--surface-selected)] text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                    ? 'bg-[var(--surface-selected)] text-[var(--accent)] font-semibold'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
                 }`}
               >
                 {tab.label}
@@ -104,7 +106,7 @@ export function SettingsPage() {
         </aside>
 
         {/* Content surface */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-3 md:p-5">
+        <div className="flex-1 min-w-0 overflow-y-auto p-4 md:p-6">
           {activeTab === 'users' && <UsersSection />}
           {activeTab === 'ai' && <AiSettingsSection />}
           {activeTab === 'ingestion' && <IngestionSection />}
@@ -223,43 +225,46 @@ function UsersSection() {
   const users = usersQuery.data ?? [];
 
   return (
-    <div className="space-y-3 max-w-5xl">
+    <div className="space-y-4 max-w-5xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-[14px] font-semibold text-[var(--text)]">Users</h2>
-          <p className="text-[12px] text-[var(--muted)]">
+          <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">Users</h2>
+          <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
             Manage team accounts, roles, passwords, and active access.
           </p>
         </div>
         <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
-          <Plus size={14} strokeWidth={1.5} />
+          <Plus size={14} strokeWidth={1.75} />
           <span>Add User</span>
         </Button>
       </div>
 
-      <div className="overflow-x-auto border-t border-[var(--hairline)]">
-        <table className="w-full border-collapse text-[12.5px] tabular-nums min-w-[680px]">
+      <div
+        className="overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
+        <table className="w-full border-collapse text-[13px] tabular-nums min-w-[680px]">
           <thead>
-            <tr className="h-[34px] border-b border-[var(--hairline)] text-left text-[11.5px] font-medium text-[var(--muted)]">
-              <th className="px-2.5">Name</th>
-              <th className="px-2.5">Email</th>
-              <th className="px-2.5">Role</th>
-              <th className="px-2.5">Status</th>
-              <th className="px-2.5">Created</th>
-              <th className="px-2.5 text-right">Actions</th>
+            <tr className="h-[40px] border-b border-[var(--hairline)] bg-[var(--surface-subtle)] text-left text-[12px] font-medium text-[var(--muted)]">
+              <th className="px-3.5">Name</th>
+              <th className="px-3.5">Email</th>
+              <th className="px-3.5">Role</th>
+              <th className="px-3.5">Status</th>
+              <th className="px-3.5">Created</th>
+              <th className="px-3.5 text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {usersQuery.isLoading && (
-              <tr className="h-[36px] border-b border-[var(--hairline)]">
-                <td colSpan={6} className="px-2.5 text-[var(--muted)]">
+              <tr className="h-[44px] border-b border-[var(--hairline)]">
+                <td colSpan={6} className="px-3.5 text-[var(--muted)]">
                   Loading users...
                 </td>
               </tr>
             )}
             {usersQuery.isError && (
-              <tr className="h-[36px] border-b border-[var(--hairline)]">
-                <td colSpan={6} className="px-2.5 text-[var(--status-brick)]">
+              <tr className="h-[44px] border-b border-[var(--hairline)]">
+                <td colSpan={6} className="px-3.5 text-[var(--status-brick)]">
                   {(usersQuery.error as Error).message}{' '}
                   <button
                     type="button"
@@ -278,31 +283,31 @@ function UsersSection() {
                 return (
                   <tr
                     key={u.id}
-                    className="h-[38px] border-b border-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                    className="h-[44px] border-b border-[var(--hairline)] last:border-b-0 hover:bg-[var(--surface-hover)] transition-ui"
                   >
-                    <td className="px-2.5 font-medium">{u.full_name}</td>
-                    <td className="px-2.5 font-mono-tabular text-[12px] text-[var(--muted)]">
+                    <td className="px-3.5 font-medium text-[var(--text)]">{u.full_name}</td>
+                    <td className="px-3.5 font-mono-tabular text-[12px] text-[var(--muted)]">
                       {u.email}
                     </td>
-                    <td className="px-2.5">
+                    <td className="px-3.5">
                       <select
                         aria-label={`Role for ${u.full_name}`}
                         value={u.role}
                         disabled={isSelf}
                         onChange={(e) => void handleRoleChange(u, e.target.value as AppRole)}
-                        className="h-7 max-md:h-9 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[12px] disabled:opacity-60"
+                        className="h-8 max-md:h-9 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text)] disabled:opacity-60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                       >
                         <option value="admin">Admin</option>
                         <option value="lead_updater">Lead Updater</option>
                       </select>
                     </td>
-                    <td className="px-2.5">
+                    <td className="px-3.5">
                       <StatusDot status={u.is_active ? 'Active' : 'Inactive'} />
                     </td>
-                    <td className="px-2.5 font-mono-tabular text-[12px] text-[var(--muted)]">
+                    <td className="px-3.5 font-mono-tabular text-[12px] text-[var(--muted)]">
                       {formatDateTime(u.created_at)}
                     </td>
-                    <td className="px-2.5 text-right">
+                    <td className="px-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <Button
                           size="sm"
@@ -312,7 +317,7 @@ function UsersSection() {
                             setPwdValue('');
                           }}
                         >
-                          <KeyRound size={12} strokeWidth={1.5} />
+                          <KeyRound size={12} strokeWidth={1.75} />
                           <span>Password</span>
                         </Button>
                         <Button
@@ -335,25 +340,27 @@ function UsersSection() {
       {/* Add User Dialog */}
       <Dialog.Root open={createOpen} onOpenChange={setCreateOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-label="Add User"
-            className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--hairline)]">
-              <Dialog.Title className="text-[14px] font-semibold">Add User</Dialog.Title>
+            <div className="flex items-center justify-between pb-3.5 border-b border-[var(--hairline)]">
+              <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
+                Add User
+              </Dialog.Title>
               <Dialog.Close asChild>
                 <button
                   type="button"
                   aria-label="Close"
-                  className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)]"
+                  className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
                 >
-                  <X size={14} strokeWidth={1.5} />
+                  <X size={15} strokeWidth={1.75} />
                 </button>
               </Dialog.Close>
             </div>
-            <form onSubmit={handleCreateUser} className="mt-3 space-y-3">
+            <form onSubmit={handleCreateUser} className="mt-4 space-y-3.5">
               <div>
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">Name</label>
                 <Input
@@ -379,7 +386,7 @@ function UsersSection() {
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as AppRole)}
-                  className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px]"
+                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                 >
                   <option value="lead_updater">Lead Updater</option>
                   <option value="admin">Admin</option>
@@ -399,11 +406,11 @@ function UsersSection() {
                 />
               </div>
               {createError && (
-                <p role="alert" className="text-[12px] text-[var(--status-brick)]">
+                <p role="alert" className="text-[12.5px] text-[var(--status-brick)]">
                   {createError}
                 </p>
               )}
-              <div className="flex justify-end gap-2 pt-3 border-t border-[var(--hairline)]">
+              <div className="flex justify-end gap-2 pt-3.5 border-t border-[var(--hairline)]">
                 <Dialog.Close asChild>
                   <Button type="button" variant="secondary">
                     Cancel
@@ -426,16 +433,16 @@ function UsersSection() {
         }}
       >
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-label="Change User Password"
-            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(410px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            <Dialog.Title className="text-[14px] font-semibold">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               Change Password · {pwdTarget?.full_name}
             </Dialog.Title>
-            <form onSubmit={handlePasswordSubmit} className="mt-3 space-y-3">
+            <form onSubmit={handlePasswordSubmit} className="mt-4 space-y-3.5">
               <div>
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
                   New Password (min 8 chars)
@@ -618,194 +625,204 @@ function AiSettingsSection() {
   }
 
   return (
-    <form onSubmit={handleSave} className="max-w-3xl space-y-4">
+    <form onSubmit={handleSave} className="max-w-3xl space-y-5">
       <div>
-        <h2 className="text-[14px] font-semibold text-[var(--text)]">AI Classification</h2>
-        <p className="text-[12px] text-[var(--muted)]">
+        <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+          AI Classification
+        </h2>
+        <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
           System prompt and automatic classification schedule.
         </p>
       </div>
 
-      <div>
-        <label htmlFor="ai-prompt" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-          System Prompt
-        </label>
-        <Textarea
-          id="ai-prompt"
-          rows={10}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-        />
-      </div>
+      <div
+        className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 space-y-5"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
+        <div>
+          <label htmlFor="ai-prompt" className="mb-1.5 block text-[12.5px] font-medium text-[var(--muted)]">
+            System Prompt
+          </label>
+          <Textarea
+            id="ai-prompt"
+            rows={10}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+          />
+        </div>
 
-      <div className="pt-4 border-t border-[var(--hairline)] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-[13px] font-semibold text-[var(--text)]">Auto Mode (Server-side)</h3>
-            <p className="text-[12px] text-[var(--muted)]">
-              Automatically classifies newly ingested posts via pg_cron even when no browser is open.
-            </p>
+        <div className="pt-5 border-t border-[var(--hairline)] space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[14px] font-semibold text-[var(--text)]">Auto Mode (Server-side)</h3>
+              <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
+                Automatically classifies newly ingested posts via pg_cron even when no browser is open.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={runningNow || saving}
+              onClick={() => void handleRunNow()}
+            >
+              <Play size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
+              <span>{runningNow ? 'Starting…' : 'Run now'}</span>
+            </Button>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={runningNow || saving}
-            onClick={() => void handleRunNow()}
-          >
-            <Play size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
-            <span>{runningNow ? 'Starting…' : 'Run now'}</span>
+
+          {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) >= 5 && (
+            <div
+              className="rounded-lg border px-3.5 py-2.5 text-[12.5px]"
+              style={{
+                borderColor: 'var(--status-brick)',
+                color: 'var(--status-brick)',
+                backgroundColor: 'var(--surface-subtle)',
+              }}
+            >
+              {settingsQuery.data?.ai_auto_disabled_reason ||
+                'Auto mode was disabled after 5 consecutive failures. Check OpenAI API key/settings and re-enable it below.'}
+            </div>
+          )}
+
+          <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[var(--text)] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoEnabled}
+              onChange={(e) => setAutoEnabled(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--accent)]"
+            />
+            <span>Enable automatic classification</span>
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="ai-auto-interval"
+                className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+              >
+                Interval (1–60 min)
+              </label>
+              <Input
+                id="ai-auto-interval"
+                type="number"
+                min={1}
+                max={60}
+                value={intervalMinutes}
+                onChange={(e) => setIntervalMinutes(e.target.value)}
+                className="font-mono-tabular"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="ai-auto-batch"
+                className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
+              >
+                Batch size (10–50 posts)
+              </label>
+              <Input
+                id="ai-auto-batch"
+                type="number"
+                min={10}
+                max={50}
+                value={batchSize}
+                onChange={(e) => setBatchSize(e.target.value)}
+                className="font-mono-tabular"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 space-y-1 font-mono-tabular text-[12px] text-[var(--muted)]">
+            <div>
+              Checked today: <span className="text-[var(--text)] font-medium">{(autoStatusQuery.data?.checked_today ?? 0).toLocaleString()}</span>
+              {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) > 0 &&
+                ` · ${settingsQuery.data?.ai_auto_consecutive_failures} consecutive failure(s)`}
+            </div>
+            <div>
+              Last auto run:{' '}
+              {settingsQuery.data?.ai_auto_last_run_at
+                ? `${formatDateTime(settingsQuery.data.ai_auto_last_run_at)} · ${JSON.stringify(settingsQuery.data.ai_auto_last_result)}`
+                : 'Never'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-4 border-t border-[var(--hairline)]">
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Saving...' : 'Save Configuration'}
           </Button>
         </div>
-
-        {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) >= 5 && (
-          <div
-            className="rounded-[4px] border px-3 py-2 text-[12px]"
-            style={{
-              borderColor: 'var(--status-brick)',
-              color: 'var(--status-brick)',
-              backgroundColor: 'var(--surface)',
-            }}
-          >
-            {settingsQuery.data?.ai_auto_disabled_reason ||
-              'Auto mode was disabled after 5 consecutive failures. Check OpenAI API key/settings and re-enable it below.'}
-          </div>
-        )}
-
-        <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-[var(--text)] cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={autoEnabled}
-            onChange={(e) => setAutoEnabled(e.target.checked)}
-            className="h-4 w-4 rounded-[3px] accent-[var(--accent)]"
-          />
-          <span>Enable automatic classification</span>
-        </label>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="ai-auto-interval"
-              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-            >
-              Interval (1–60 min)
-            </label>
-            <Input
-              id="ai-auto-interval"
-              type="number"
-              min={1}
-              max={60}
-              value={intervalMinutes}
-              onChange={(e) => setIntervalMinutes(e.target.value)}
-              className="font-mono-tabular"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="ai-auto-batch"
-              className="mb-1 block text-[12px] font-medium text-[var(--muted)]"
-            >
-              Batch size (10–50 posts)
-            </label>
-            <Input
-              id="ai-auto-batch"
-              type="number"
-              min={10}
-              max={50}
-              value={batchSize}
-              onChange={(e) => setBatchSize(e.target.value)}
-              className="font-mono-tabular"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1 font-mono-tabular text-[11.5px] text-[var(--muted)]">
-          <div>
-            Checked today: {(autoStatusQuery.data?.checked_today ?? 0).toLocaleString()}
-            {(settingsQuery.data?.ai_auto_consecutive_failures ?? 0) > 0 &&
-              ` · ${settingsQuery.data?.ai_auto_consecutive_failures} consecutive failure(s)`}
-          </div>
-          <div>
-            Last auto run:{' '}
-            {settingsQuery.data?.ai_auto_last_run_at
-              ? `${formatDateTime(settingsQuery.data.ai_auto_last_run_at)} · ${JSON.stringify(settingsQuery.data.ai_auto_last_result)}`
-              : 'Never'}
-          </div>
-        </div>
-
-        <div className="pt-2">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[12px] font-medium text-[var(--muted)]">
-              Recent Auto Runs (last 10)
-            </span>
-            <button
-              type="button"
-              onClick={() => void autoRunsQuery.refetch()}
-              className="text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-            >
-              Refresh
-            </button>
-          </div>
-          <div className="overflow-x-auto border-t border-[var(--hairline)]">
-            <table className="w-full border-collapse text-[12px] tabular-nums min-w-[540px]">
-              <thead>
-                <tr className="h-[30px] border-b border-[var(--hairline)] text-left text-[11px] font-medium text-[var(--muted)]">
-                  <th className="px-2">Started</th>
-                  <th className="px-2">Outcome</th>
-                  <th className="px-2">Analyzed / Yes / No</th>
-                  <th className="px-2">Source</th>
-                  <th className="px-2">Error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {autoRunsQuery.isLoading && (
-                  <tr className="h-[32px] border-b border-[var(--hairline)]">
-                    <td colSpan={5} className="px-2 text-[var(--muted)]">
-                      Loading runs...
-                    </td>
-                  </tr>
-                )}
-                {!autoRunsQuery.isLoading && (autoRunsQuery.data?.length ?? 0) === 0 && (
-                  <tr className="h-[32px] border-b border-[var(--hairline)]">
-                    <td colSpan={5} className="px-2 text-[var(--muted)]">
-                      No auto runs recorded yet.
-                    </td>
-                  </tr>
-                )}
-                {(autoRunsQuery.data ?? []).map((run) => (
-                  <tr
-                    key={run.id}
-                    className="h-[32px] border-b border-[var(--hairline)] hover:bg-[var(--surface-hover)]"
-                  >
-                    <td className="px-2 font-mono-tabular text-[var(--muted)] whitespace-nowrap">
-                      {formatDateTime(run.started_at)}
-                    </td>
-                    <td className="px-2">
-                      <StatusDot status={run.outcome} />
-                    </td>
-                    <td className="px-2 font-mono-tabular">
-                      {run.analyzed} / {run.yes} / {run.no}
-                    </td>
-                    <td className="px-2 font-mono-tabular text-[var(--muted)]">{run.source}</td>
-                    <td
-                      className="px-2 font-mono-tabular text-[var(--muted)] truncate max-w-[220px]"
-                      title={run.error ?? undefined}
-                    >
-                      {run.error ?? '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
 
-      <div className="flex justify-end pt-2 border-t border-[var(--hairline)]">
-        <Button type="submit" variant="primary" disabled={saving}>
-          {saving ? 'Saving...' : 'Save Configuration'}
-        </Button>
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[13px] font-semibold text-[var(--text)]">
+            Recent Auto Runs (last 10)
+          </span>
+          <button
+            type="button"
+            onClick={() => void autoRunsQuery.refetch()}
+            className="text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            Refresh
+          </button>
+        </div>
+        <div
+          className="overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+          style={{ boxShadow: 'var(--shadow-xs)' }}
+        >
+          <table className="w-full border-collapse text-[12.5px] tabular-nums min-w-[540px]">
+            <thead>
+              <tr className="h-[36px] border-b border-[var(--hairline)] bg-[var(--surface-subtle)] text-left text-[11.5px] font-medium text-[var(--muted)]">
+                <th className="px-3">Started</th>
+                <th className="px-3">Outcome</th>
+                <th className="px-3">Analyzed / Yes / No</th>
+                <th className="px-3">Source</th>
+                <th className="px-3">Error</th>
+              </tr>
+            </thead>
+            <tbody>
+              {autoRunsQuery.isLoading && (
+                <tr className="h-[38px] border-b border-[var(--hairline)]">
+                  <td colSpan={5} className="px-3 text-[var(--muted)]">
+                    Loading runs...
+                  </td>
+                </tr>
+              )}
+              {!autoRunsQuery.isLoading && (autoRunsQuery.data?.length ?? 0) === 0 && (
+                <tr className="h-[38px] border-b border-[var(--hairline)]">
+                  <td colSpan={5} className="px-3 text-[var(--muted)]">
+                    No auto runs recorded yet.
+                  </td>
+                </tr>
+              )}
+              {(autoRunsQuery.data ?? []).map((run) => (
+                <tr
+                  key={run.id}
+                  className="h-[38px] border-b border-[var(--hairline)] last:border-b-0 hover:bg-[var(--surface-hover)] transition-ui"
+                >
+                  <td className="px-3 font-mono-tabular text-[var(--muted)] whitespace-nowrap">
+                    {formatDateTime(run.started_at)}
+                  </td>
+                  <td className="px-3">
+                    <StatusDot status={run.outcome} />
+                  </td>
+                  <td className="px-3 font-mono-tabular">
+                    {run.analyzed} / {run.yes} / {run.no}
+                  </td>
+                  <td className="px-3 font-mono-tabular text-[var(--muted)]">{run.source}</td>
+                  <td
+                    className="px-3 font-mono-tabular text-[var(--muted)] truncate max-w-[220px]"
+                    title={run.error ?? undefined}
+                  >
+                    {run.error ?? '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </form>
   );
@@ -886,16 +903,21 @@ function IngestionSection() {
   return (
     <div className="max-w-3xl space-y-5">
       <div>
-        <h2 className="text-[14px] font-semibold text-[var(--text)]">Extension / Ingestion</h2>
-        <p className="text-[12px] text-[var(--muted)]">
+        <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+          Extension / Ingestion
+        </h2>
+        <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
           POST scraped posts from the Chrome extension. Requests are idempotent on{' '}
-          <code className="font-mono-tabular">post_link</code>.
+          <code className="font-mono-tabular text-[var(--text)]">post_link</code>.
         </p>
       </div>
 
-      <div className="space-y-3 border-t border-[var(--hairline)] pt-3">
+      <div
+        className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 space-y-4"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
         <div>
-          <div className="mb-1 text-[11.5px] font-medium text-[var(--muted)]">Endpoint URL</div>
+          <div className="mb-1.5 text-[12px] font-medium text-[var(--muted)]">Endpoint URL</div>
           <div className="flex items-center gap-2">
             <Input readOnly value={endpointUrl} className="font-mono-tabular text-[12px]" />
             <Button
@@ -903,14 +925,14 @@ function IngestionSection() {
               variant="secondary"
               onClick={() => void copy(endpointUrl, 'Endpoint URL')}
             >
-              <Copy size={13} strokeWidth={1.5} />
+              <Copy size={13} strokeWidth={1.75} />
               <span>Copy</span>
             </Button>
           </div>
         </div>
 
         <div>
-          <div className="mb-1 text-[11.5px] font-medium text-[var(--muted)]">
+          <div className="mb-1.5 text-[12px] font-medium text-[var(--muted)]">
             API Key Header (<code className="font-mono-tabular">x-api-key</code>)
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -925,7 +947,7 @@ function IngestionSection() {
                 variant="secondary"
                 onClick={() => void copy(revealedKey, 'API key')}
               >
-                <Copy size={13} strokeWidth={1.5} />
+                <Copy size={13} strokeWidth={1.75} />
                 <span>Copy Key</span>
               </Button>
             )}
@@ -934,12 +956,12 @@ function IngestionSection() {
               variant="secondary"
               onClick={() => setConfirmOpen(true)}
             >
-              <RefreshCw size={13} strokeWidth={1.5} />
+              <RefreshCw size={13} strokeWidth={1.75} />
               <span>Regenerate</span>
             </Button>
           </div>
           {revealedKey && (
-            <p className="mt-1.5 text-[12px] text-[var(--status-ochre)]">
+            <p className="mt-2 text-[12px] text-[var(--status-ochre)]">
               Copy this key now. For security, only the masked preview is shown after leaving this
               view.
             </p>
@@ -947,9 +969,12 @@ function IngestionSection() {
         </div>
       </div>
 
-      <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+      <div
+        className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 space-y-3"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
         <div className="flex items-center justify-between">
-          <span className="text-[11.5px] font-medium text-[var(--muted)]">
+          <span className="text-[13px] font-semibold text-[var(--text)]">
             Sample JSON Payload
           </span>
           <Button
@@ -957,31 +982,31 @@ function IngestionSection() {
             variant="ghost"
             onClick={() => void copy(samplePayload, 'Sample JSON payload')}
           >
-            <Copy size={13} strokeWidth={1.5} />
+            <Copy size={13} strokeWidth={1.75} />
             <span>Copy JSON</span>
           </Button>
         </div>
-        <pre className="overflow-x-auto rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-3 font-mono-tabular text-[12px] leading-relaxed text-[var(--text)]">
+        <pre className="overflow-x-auto rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3.5 font-mono-tabular text-[12px] leading-relaxed text-[var(--text)]">
           {samplePayload}
         </pre>
       </div>
 
       <Dialog.Root open={confirmOpen} onOpenChange={setConfirmOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-label="Regenerate API Key"
-            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(410px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            <Dialog.Title className="text-[14px] font-semibold">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
               Regenerate Ingestion API Key
             </Dialog.Title>
-            <Dialog.Description className="mt-2 text-[12.5px] text-[var(--muted)]">
+            <Dialog.Description className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">
               The current extension key will stop working immediately. Update your Chrome extension
               with the new key after regenerating.
             </Dialog.Description>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <Dialog.Close asChild>
                 <Button type="button" variant="secondary">
                   Cancel
@@ -1046,42 +1071,47 @@ function ActivityLogSection() {
   const rows = logsQuery.data ?? [];
 
   return (
-    <div className="space-y-3 max-w-5xl">
+    <div className="space-y-4 max-w-5xl">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-[14px] font-semibold text-[var(--text)]">Activity Log</h2>
-          <p className="text-[12px] text-[var(--muted)]">
+          <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            Activity Log
+          </h2>
+          <p className="text-[12.5px] text-[var(--muted)] mt-0.5">
             Recent AI classification runs, user management changes, and lead status updates.
           </p>
         </div>
         <Button size="sm" variant="secondary" onClick={() => void logsQuery.refetch()}>
-          <RefreshCw size={13} strokeWidth={1.5} />
+          <RefreshCw size={13} strokeWidth={1.75} />
           <span>Refresh</span>
         </Button>
       </div>
 
-      <div className="overflow-x-auto border-t border-[var(--hairline)]">
-        <table className="w-full border-collapse text-[12.5px] tabular-nums min-w-[680px]">
+      <div
+        className="overflow-x-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
+        <table className="w-full border-collapse text-[13px] tabular-nums min-w-[680px]">
           <thead>
-            <tr className="h-[34px] border-b border-[var(--hairline)] text-left text-[11.5px] font-medium text-[var(--muted)]">
-              <th className="px-2.5 w-40">When</th>
-              <th className="px-2.5 w-36">Actor</th>
-              <th className="px-2.5 w-44">Action</th>
-              <th className="px-2.5 w-36">Entity</th>
-              <th className="px-2.5">Details</th>
+            <tr className="h-[40px] border-b border-[var(--hairline)] bg-[var(--surface-subtle)] text-left text-[12px] font-medium text-[var(--muted)]">
+              <th className="px-3.5 w-40">When</th>
+              <th className="px-3.5 w-36">Actor</th>
+              <th className="px-3.5 w-44">Action</th>
+              <th className="px-3.5 w-36">Entity</th>
+              <th className="px-3.5">Details</th>
             </tr>
           </thead>
           <tbody>
             {logsQuery.isLoading && (
-              <tr className="h-[36px] border-b border-[var(--hairline)]">
-                <td colSpan={5} className="px-2.5 text-[var(--muted)]">
+              <tr className="h-[42px] border-b border-[var(--hairline)]">
+                <td colSpan={5} className="px-3.5 text-[var(--muted)]">
                   Loading activity log...
                 </td>
               </tr>
             )}
             {!logsQuery.isLoading && rows.length === 0 && (
-              <tr className="h-[36px] border-b border-[var(--hairline)]">
-                <td colSpan={5} className="px-2.5 text-[var(--muted)]">
+              <tr className="h-[42px] border-b border-[var(--hairline)]">
+                <td colSpan={5} className="px-3.5 text-[var(--muted)]">
                   No activity recorded yet.
                 </td>
               </tr>
@@ -1089,19 +1119,19 @@ function ActivityLogSection() {
             {rows.map((row) => (
               <tr
                 key={row.id}
-                className="h-[34px] border-b border-[var(--hairline)] hover:bg-[var(--surface-hover)]"
+                className="h-[40px] border-b border-[var(--hairline)] last:border-b-0 hover:bg-[var(--surface-hover)] transition-ui"
               >
-                <td className="px-2.5 font-mono-tabular text-[12px] text-[var(--muted)] whitespace-nowrap">
+                <td className="px-3.5 font-mono-tabular text-[12px] text-[var(--muted)] whitespace-nowrap">
                   {formatDateTime(row.created_at)}
                 </td>
-                <td className="px-2.5 font-medium truncate">{row.actor_name}</td>
-                <td className="px-2.5 text-[12px]" title={row.action}>
+                <td className="px-3.5 font-medium text-[var(--text)] truncate">{row.actor_name}</td>
+                <td className="px-3.5 text-[12.5px]" title={row.action}>
                   {formatActivityAction(row.action)}
                 </td>
-                <td className="px-2.5 font-mono-tabular text-[12px] text-[var(--muted)]">
+                <td className="px-3.5 font-mono-tabular text-[12px] text-[var(--muted)]">
                   {row.entity_type} {row.entity_id ? `#${row.entity_id}` : ''}
                 </td>
-                <td className="px-2.5 font-mono-tabular text-[11.5px] text-[var(--muted)] truncate max-w-[340px]">
+                <td className="px-3.5 font-mono-tabular text-[11.5px] text-[var(--muted)] truncate max-w-[340px]">
                   {JSON.stringify(row.details)}
                 </td>
               </tr>

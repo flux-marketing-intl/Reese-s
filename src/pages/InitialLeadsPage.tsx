@@ -657,24 +657,24 @@ export function InitialLeadsPage() {
                 <button
                   type="button"
                   aria-label={`Change status for ${row.original.cust_name}`}
-                  className="inline-flex items-center justify-between gap-1.5 rounded-[4px] px-1.5 py-0.5 -ml-1.5 hover:bg-[var(--surface-hover)] cursor-pointer max-w-full"
+                  className="inline-flex items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-[var(--surface-hover)] cursor-pointer max-w-full transition-ui"
                 >
                   <StatusDot status={row.original.lead_status} />
-                  <ChevronDown size={12} strokeWidth={1.5} className="text-[var(--muted)] shrink-0" />
+                  <ChevronDown size={12} strokeWidth={1.75} className="text-[var(--muted)] shrink-0" />
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
                   align="start"
-                  sideOffset={4}
-                  className="z-50 min-w-[180px] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-1 text-[12.5px]"
+                  sideOffset={6}
+                  className="z-50 min-w-[190px] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5 text-[12.5px]"
                   style={{ boxShadow: 'var(--shadow-float)' }}
                 >
                   {LEAD_STATUSES.map((st) => (
                     <DropdownMenu.Item
                       key={st}
                       onSelect={() => void handleStatusChange(row.original, st)}
-                      className="flex items-center justify-between rounded-[4px] px-2.5 py-1.5 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)]"
+                      className="flex items-center justify-between rounded-lg px-2.5 py-2 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)] transition-ui"
                     >
                       <StatusDot status={st} />
                     </DropdownMenu.Item>
@@ -723,11 +723,11 @@ export function InitialLeadsPage() {
                 <Popover.Portal>
                   <Popover.Content
                     align="end"
-                    sideOffset={4}
-                    className="z-50 w-80 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-2.5 space-y-2"
+                    sideOffset={6}
+                    className="z-50 w-80 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5 space-y-2.5"
                     style={{ boxShadow: 'var(--shadow-float)' }}
                   >
-                    <div className="text-[11.5px] font-medium text-[var(--muted)]">
+                    <div className="text-[12px] font-semibold text-[var(--text)]">
                       Edit First Message
                     </div>
                     <Textarea
@@ -797,9 +797,9 @@ export function InitialLeadsPage() {
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
             Initial Leads
           </h1>
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -810,14 +810,14 @@ export function InitialLeadsPage() {
         </div>
 
         <Button size="sm" variant="primary" onClick={() => setNewLeadOpen(true)}>
-          <Plus size={14} strokeWidth={1.5} />
+          <Plus size={14} strokeWidth={1.75} />
           <span>Add Lead</span>
         </Button>
       </div>
 
       {/* Status Filter Row */}
-      <div className="shrink-0 px-3 md:px-4 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Lead status filters" className="flex items-center gap-4 min-w-max">
+      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Lead status filters" className="flex items-center gap-5 min-w-max">
           {STATUS_TABS.map((tab) => {
             const isActive = statusFilter === tab;
             const count = counts?.[tab];
@@ -831,18 +831,24 @@ export function InitialLeadsPage() {
                   setStatusFilter(tab);
                   setPage(1);
                 }}
-                className={`relative flex items-center gap-1.5 py-2 max-md:py-2.5 text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
-                  isActive ? 'text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
+                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'font-semibold text-[var(--accent)]'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
                 }`}
               >
                 <span>{tab}</span>
-                <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                <span
+                  className={`font-mono-tabular text-[11.5px] ${
+                    isActive ? 'text-[var(--accent)]/80' : 'text-[var(--muted)]'
+                  }`}
+                >
                   {count !== undefined ? count.toLocaleString() : '—'}
                 </span>
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
                   />
                 )}
               </button>
@@ -852,11 +858,11 @@ export function InitialLeadsPage() {
       </div>
 
       {/* Toolbar */}
-      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
+      <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
         <div className="relative w-full sm:w-72">
           <Search
             size={14}
-            strokeWidth={1.5}
+            strokeWidth={1.75}
             className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
           />
           <input
@@ -866,7 +872,7 @@ export function InitialLeadsPage() {
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search name, phone, area, service (/)"
             aria-label="Search initial leads"
-            className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+            className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
           />
         </div>
 
@@ -1047,14 +1053,14 @@ export function InitialLeadsPage() {
                   </div>
                 </div>
 
-                <div className="min-w-[165px]">
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Lead Status</label>
+                <div className="min-w-[175px]">
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Lead Status</label>
                   <select
                     value={drawerLead.lead_status}
                     onChange={(e) =>
                       void handleStatusChange(drawerLead, e.target.value as LeadStatus)
                     }
-                    className="h-8 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12.5px]"
+                    className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                   >
                     {LEAD_STATUSES.map((st) => (
                       <option key={st} value={st}>
@@ -1124,9 +1130,9 @@ export function InitialLeadsPage() {
                             type="button"
                             aria-label={`Copy extra phone ${idx + 1}`}
                             onClick={() => void copyText(extra, 'Extra phone')}
-                            className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                            className="inline-flex h-9 w-9 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
                           >
-                            <Copy size={13} strokeWidth={1.5} />
+                            <Copy size={13} strokeWidth={1.75} />
                           </button>
                         )}
                         <button
@@ -1135,9 +1141,9 @@ export function InitialLeadsPage() {
                           onClick={() =>
                             setEditExtraPhones((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-[4px] border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          className="inline-flex h-9 w-9 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
                         >
-                          <X size={13} strokeWidth={1.5} />
+                          <X size={13} strokeWidth={1.75} />
                         </button>
                       </div>
                     ))}
@@ -1147,29 +1153,29 @@ export function InitialLeadsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Area</label>
                   <Input value={editArea} onChange={(e) => setEditArea(e.target.value)} />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Service</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Service</label>
                   <Input value={editService} onChange={(e) => setEditService(e.target.value)} />
                 </div>
               </div>
 
               {drawerLead.post_text && (
                 <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="text-[11px] text-[var(--muted)]">Post Text</label>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-[11.5px] font-medium text-[var(--muted)]">Post Text</label>
                     <button
                       type="button"
                       onClick={() => void copyText(drawerLead.post_text, 'Post text')}
-                      className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[12px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer transition-ui"
                     >
-                      <Copy size={12} strokeWidth={1.5} />
+                      <Copy size={12} strokeWidth={1.75} />
                       <span>Copy</span>
                     </button>
                   </div>
-                  <div className="max-h-36 overflow-y-auto rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+                  <div className="max-h-36 overflow-y-auto rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--text)]">
                     {drawerLead.post_text}
                   </div>
                 </div>

@@ -1,47 +1,75 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
 :root,
 [data-theme="light"] {
-  --bg: #F6F3EE;
-  --surface: #FBF9F6;
-  --surface-hover: #EFEAE2;
-  --surface-selected: #E9E2D7;
-  --hairline: #E4DED5;
-  --text: #1F1B16;
-  --muted: #7A7167;
-  --accent: #C8741A;
-  --accent-hover: #B06312;
-  --accent-text: #FBF9F6;
+  /* Crisp Slate & Cobalt — Light Mode */
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --surface-subtle: #F1F5F9;
+  --surface-hover: #F1F5F9;
+  --surface-selected: #EFF6FF;
+  --sidebar-bg: #FFFFFF;
+  --hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
 
-  --status-olive: #58723E;
-  --status-ochre: #A87220;
-  --status-slate: #5B6B7A;
-  --status-brick: #9E4A42;
-  --status-stone: #7A7167;
+  --text: #0F172A;
+  --text-secondary: #334155;
+  --muted: #64748B;
 
-  --shadow-float: 0 4px 16px rgba(31, 27, 22, 0.08), 0 1px 3px rgba(31, 27, 22, 0.05);
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --accent-subtle: rgba(37, 99, 235, 0.08);
+  --accent-ring: rgba(37, 99, 235, 0.22);
+  --accent-text: #FFFFFF;
+
+  /* Semantic status tokens (clean SaaS palette) */
+  --status-olive: #16A34A;
+  --status-ochre: #D97706;
+  --status-slate: #2563EB;
+  --status-brick: #DC2626;
+  --status-stone: #64748B;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-float: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.06);
+
   color-scheme: light;
 }
 
-[data-theme="dark"] {
-  --bg: #14110F;
-  --surface: #1B1714;
-  --surface-hover: #241F1B;
-  --surface-selected: #2D2621;
-  --hairline: #2A2521;
-  --text: #EDE7DF;
-  --muted: #8F857A;
-  --accent: #E0913A;
-  --accent-hover: #EB9E49;
-  --accent-text: #14110F;
+[data-theme="dark"],
+.dark {
+  /* Crisp Slate & Cobalt — Dark Mode */
+  --bg: #0B1120;
+  --surface: #111827;
+  --surface-subtle: #162033;
+  --surface-hover: #1E293B;
+  --surface-selected: rgba(59, 130, 246, 0.14);
+  --sidebar-bg: #0F172A;
+  --hairline: #1E293B;
+  --border-strong: #334155;
 
-  --status-olive: #87A967;
-  --status-ochre: #D4A148;
-  --status-slate: #8698AA;
-  --status-brick: #CA756C;
-  --status-stone: #8F857A;
+  --text: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --muted: #94A3B8;
 
-  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --accent-subtle: rgba(59, 130, 246, 0.15);
+  --accent-ring: rgba(59, 130, 246, 0.32);
+  --accent-text: #FFFFFF;
+
+  /* Dark-tuned semantic status tokens (WCAG AA) */
+  --status-olive: #4ADE80;
+  --status-ochre: #FBBF24;
+  --status-slate: #60A5FA;
+  --status-brick: #F87171;
+  --status-stone: #94A3B8;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 20px 44px -8px rgba(0, 0, 0, 0.65), 0 6px 16px -4px rgba(0, 0, 0, 0.45);
+
   color-scheme: dark;
 }
 
@@ -61,12 +89,17 @@
     padding: 0;
     background-color: var(--bg);
     color: var(--text);
-    font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    font-size: 13px;
-    line-height: 1.45;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 13.5px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+  }
+
+  [data-theme="dark"] body,
+  .dark body {
+    letter-spacing: 0.005em;
   }
 
   * {
@@ -76,12 +109,12 @@
 
   :focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
 }
 
 .font-mono-tabular {
-  font-family: 'Geist Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -90,14 +123,15 @@
 }
 
 .transition-ui {
-  transition-duration: 140ms;
+  transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 150ms;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Custom hairline scrollbars */
+/* Refined scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -105,19 +139,64 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--hairline);
-  border-radius: 4px;
+  background: var(--border-strong);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--muted);
 }
 
-/* Hide scrollbars cleanly where horizontal scrolling tabs are used on mobile */
+/* Hide scrollbars cleanly where horizontal scrolling tabs are used */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Harmonize Leaflet map UI & popups with Slate & Cobalt theme */
+.leaflet-container {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  background-color: var(--surface-subtle) !important;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-float) !important;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 10px !important;
+}
+
+.leaflet-control-zoom {
+  border: 1px solid var(--hairline) !important;
+  border-radius: 8px !important;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  border-bottom-color: var(--hairline) !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: var(--surface-hover) !important;
+}
+
+[data-theme="dark"] .leaflet-tile-pane {
+  filter: brightness(0.86) contrast(1.06) saturate(0.85);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transition-ui {
+    transition-duration: 0.01ms !important;
+  }
 }

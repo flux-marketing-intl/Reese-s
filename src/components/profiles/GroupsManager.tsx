@@ -250,10 +250,13 @@ export function GroupsManager({
   };
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-4 py-3 space-y-4">
+    <div className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4 space-y-5">
       {/* Create Group Row */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--hairline)] pb-3">
-        <FolderPlus size={14} strokeWidth={1.5} className="text-[var(--muted)] shrink-0" />
+      <div
+        className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-4 py-3"
+        style={{ boxShadow: 'var(--shadow-xs)' }}
+      >
+        <FolderPlus size={16} strokeWidth={1.75} className="text-[var(--accent)] shrink-0" />
         <div className="w-64 max-w-full">
           <Input
             value={newGroup}
@@ -265,7 +268,7 @@ export function GroupsManager({
           />
         </div>
         <Button size="sm" variant="primary" onClick={createGroup} disabled={!newGroup.trim()}>
-          <Plus size={13} strokeWidth={1.5} />
+          <Plus size={14} strokeWidth={1.75} />
           <span>Create group</span>
         </Button>
         <span className="ml-auto font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -274,7 +277,7 @@ export function GroupsManager({
       </div>
 
       {groupNames.length === 0 ? (
-        <div className="py-8 text-[12.5px] text-[var(--muted)]">
+        <div className="rounded-xl border border-[var(--hairline)] bg-[var(--surface)] py-12 px-6 text-center text-[13px] text-[var(--muted)]">
           No groups yet. Create one above, assign profiles, and launch them sequentially.
         </div>
       ) : (
@@ -287,9 +290,10 @@ export function GroupsManager({
             return (
               <div
                 key={name}
-                className="border border-[var(--hairline)] rounded-[4px] bg-[var(--surface)] p-3 space-y-2.5"
+                className="border border-[var(--hairline)] rounded-xl bg-[var(--surface)] p-4 space-y-3"
+                style={{ boxShadow: 'var(--shadow-xs)' }}
               >
-                <div className="flex items-center gap-2 border-b border-[var(--hairline)] pb-2">
+                <div className="flex items-center gap-2 border-b border-[var(--hairline)] pb-3">
                   {isRenaming ? (
                     <>
                       <Input
@@ -359,13 +363,13 @@ export function GroupsManager({
                     No profiles assigned to this group yet.
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--hairline)] border border-[var(--hairline)] rounded-[4px] bg-[var(--bg)]">
+                  <div className="divide-y divide-[var(--hairline)] rounded-lg border border-[var(--hairline)] bg-[var(--bg)]/60 overflow-hidden">
                     {members.map((p) => (
-                      <div key={p.id} className="flex items-center gap-2 px-2.5 py-1.5 text-[12px]">
+                      <div key={p.id} className="flex items-center gap-2 px-3 py-2 text-[12.5px]">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="inline-block h-[6px] w-[6px] rounded-full shrink-0"
+                              className="inline-block h-[7px] w-[7px] rounded-full shrink-0"
                               style={{
                                 backgroundColor: p.is_active
                                   ? 'var(--status-olive)'
@@ -378,7 +382,7 @@ export function GroupsManager({
                             </span>
                             {p.profile_priority === 'first' && (
                               <span
-                                className="font-mono-tabular text-[10.5px]"
+                                className="font-mono-tabular text-[11px] font-medium"
                                 style={{ color: 'var(--status-ochre)' }}
                               >
                                 1st
@@ -386,7 +390,7 @@ export function GroupsManager({
                             )}
                             {p.profile_priority === 'second' && (
                               <span
-                                className="font-mono-tabular text-[10.5px]"
+                                className="font-mono-tabular text-[11px] font-medium"
                                 style={{ color: 'var(--status-slate)' }}
                               >
                                 2nd
@@ -394,7 +398,7 @@ export function GroupsManager({
                             )}
                           </div>
                           {p.account_area && (
-                            <div className="text-[11px] text-[var(--muted)] truncate pl-3">
+                            <div className="text-[11.5px] text-[var(--muted)] truncate pl-3.5">
                               {p.account_area}
                             </div>
                           )}
@@ -405,7 +409,7 @@ export function GroupsManager({
                           value={name}
                           disabled={busy || launchBusy}
                           onChange={(e) => void moveProfile(p.id, e.target.value)}
-                          className="h-7 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-1.5 text-[11.5px] max-w-[125px]"
+                          className="h-8 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[12px] max-w-[130px] focus:border-[var(--accent)] focus:outline-none"
                         >
                           <option value={name}>{name}</option>
                           {groupNames
@@ -488,22 +492,22 @@ function AssignToGroupPicker({
   }
 
   return (
-    <div className="border border-[var(--hairline)] rounded-[4px] bg-[var(--bg)] p-2.5 space-y-2">
+    <div className="border border-[var(--hairline)] rounded-lg bg-[var(--bg)] p-3 space-y-2.5">
       <div className="relative">
         <Search
-          size={13}
-          strokeWidth={1.5}
+          size={14}
+          strokeWidth={1.75}
           className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
         />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search profiles to assign..."
-          className="h-7 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2 text-[12px]"
+          className="h-8 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] focus:border-[var(--accent)] focus:outline-none"
         />
       </div>
 
-      <div className="max-h-40 overflow-y-auto divide-y divide-[var(--hairline)] border border-[var(--hairline)] rounded-[4px] bg-[var(--surface)]">
+      <div className="max-h-40 overflow-y-auto divide-y divide-[var(--hairline)] border border-[var(--hairline)] rounded-lg bg-[var(--surface)]">
         {available.length === 0 ? (
           <div className="p-2.5 text-center text-[11.5px] text-[var(--muted)]">
             No matching profiles.

@@ -11,7 +11,7 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   // Initial Lead statuses
   'New to Contact': 'var(--status-ochre)',
   Sent: 'var(--status-slate)',
-  'No response back': 'var(--status-slate)',
+  'No response back': 'var(--status-stone)',
   Interested: 'var(--status-olive)',
   'Not Interested': 'var(--status-brick)',
   Irrelevant: 'var(--status-stone)',
@@ -43,10 +43,12 @@ export function StatusDot({
 }) {
   const color = getStatusColor(status);
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-[var(--text)] ${className}`}>
+    <span
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium text-[var(--text)] ${className}`}
+    >
       <span
         aria-hidden="true"
-        className="inline-block h-[6px] w-[6px] shrink-0 rounded-full"
+        className="inline-block h-[7px] w-[7px] shrink-0 rounded-full"
         style={{ backgroundColor: color }}
       />
       <span>{status}</span>

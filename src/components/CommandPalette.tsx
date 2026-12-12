@@ -136,32 +136,34 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Command palette"
-          className="fixed left-1/2 top-[14%] z-50 w-[min(560px,calc(100vw-24px))] -translate-x-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] overflow-hidden"
+          className="fixed left-1/2 top-[13%] z-50 w-[min(600px,calc(100vw-24px))] -translate-x-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] overflow-hidden"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
-          <div className="flex items-center gap-2 border-b border-[var(--hairline)] px-3 h-10">
-            <Search size={14} strokeWidth={1.5} className="text-[var(--muted)] shrink-0" />
+          <div className="flex items-center gap-3 border-b border-[var(--hairline)] px-4 h-12">
+            <Search size={16} strokeWidth={1.75} className="text-[var(--muted)] shrink-0" />
             <input
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Jump to page, search posts, leads, technicians, or run action..."
-              className="h-full w-full bg-transparent text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
+              className="h-full w-full bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
             />
-            <kbd className="font-mono-tabular text-[11px] text-[var(--muted)] shrink-0">ESC</kbd>
+            <kbd className="rounded border border-[var(--hairline)] bg-[var(--bg)] px-1.5 py-0.5 font-mono-tabular text-[10.5px] text-[var(--muted)] shrink-0">
+              ESC
+            </kbd>
           </div>
 
-          <div className="max-h-[400px] overflow-y-auto p-1.5">
+          <div className="max-h-[420px] overflow-y-auto p-2 space-y-2">
             {searching && (
-              <div className="px-2.5 py-2 text-[12px] text-[var(--muted)]">Searching...</div>
+              <div className="px-3 py-2 text-[12.5px] text-[var(--muted)]">Searching workspace...</div>
             )}
 
             {results.raw_posts.length > 0 && (
-              <div className="mb-2">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
+              <div>
+                <div className="px-3 py-1.5 text-[11.5px] font-semibold text-[var(--muted)]">
                   Raw Posts
                 </div>
                 {results.raw_posts.map((post) => (
@@ -173,10 +175,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                         navigate(`/raw-posts?openId=${post.id}&section=${encodeURIComponent(post.section)}`),
                       )
                     }
-                    className="flex w-full items-center justify-between gap-3 rounded-[4px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="truncate text-[12.5px] font-medium">
+                      <div className="truncate text-[13px] font-medium">
                         {post.name || 'Unnamed'} {post.area ? `· ${post.area}` : ''}
                       </div>
                       <div className="truncate text-[12px] text-[var(--muted)]">{post.snippet}</div>
@@ -188,8 +190,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             )}
 
             {results.initial_leads.length > 0 && (
-              <div className="mb-2">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
+              <div>
+                <div className="px-3 py-1.5 text-[11.5px] font-semibold text-[var(--muted)]">
                   Initial Leads
                 </div>
                 {results.initial_leads.map((lead) => (
@@ -197,10 +199,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     key={`il-${lead.id}`}
                     type="button"
                     onClick={() => runAndClose(() => navigate(`/initial-leads?openId=${lead.id}`))}
-                    className="flex w-full items-center justify-between gap-3 rounded-[4px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="truncate text-[12.5px] font-medium">{lead.cust_name}</div>
+                      <div className="truncate text-[13px] font-medium">{lead.cust_name}</div>
                       <div className="truncate font-mono-tabular text-[11.5px] text-[var(--muted)]">
                         {lead.phone_number} {lead.area ? `· ${lead.area}` : ''} {lead.service ? `· ${lead.service}` : ''}
                       </div>
@@ -212,8 +214,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             )}
 
             {results.technicians.length > 0 && (
-              <div className="mb-2">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
+              <div>
+                <div className="px-3 py-1.5 text-[11.5px] font-semibold text-[var(--muted)]">
                   Technicians
                 </div>
                 {results.technicians.map((tech) => (
@@ -221,17 +223,17 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     key={`tech-${tech.id}`}
                     type="button"
                     onClick={() => runAndClose(() => navigate(`/technicians?openId=${tech.id}`))}
-                    className="flex w-full items-center justify-between gap-3 rounded-[4px] px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="truncate text-[12.5px] font-medium">
+                      <div className="truncate text-[13px] font-medium">
                         {tech.tech_name} {tech.business_name ? `· ${tech.business_name}` : ''}
                       </div>
                       <div className="truncate font-mono-tabular text-[11.5px] text-[var(--muted)]">
                         {tech.phone_number} {tech.area ? `· ${tech.area}` : ''} {tech.service ? `· ${tech.service}` : ''}
                       </div>
                     </div>
-                    <ArrowRight size={14} strokeWidth={1.5} className="text-[var(--muted)] shrink-0" />
+                    <ArrowRight size={14} strokeWidth={1.75} className="text-[var(--muted)] shrink-0" />
                   </button>
                 ))}
               </div>
@@ -239,7 +241,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
             {staticCommands.length > 0 && (
               <div>
-                <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--muted)]">
+                <div className="px-3 py-1.5 text-[11.5px] font-semibold text-[var(--muted)]">
                   Navigation &amp; Actions
                 </div>
                 {staticCommands.map((cmd) => (
@@ -247,10 +249,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                     key={cmd.id}
                     type="button"
                     onClick={() => runAndClose(cmd.action)}
-                    className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-1.5 max-md:py-2.5 text-left text-[12.5px] hover:bg-[var(--surface-hover)] cursor-pointer"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 max-md:py-2.5 text-left text-[13px] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
                   >
-                    <span>{cmd.label}</span>
-                    <span className="text-[11px] text-[var(--muted)]">{cmd.group}</span>
+                    <span className="font-medium">{cmd.label}</span>
+                    <span className="text-[11.5px] text-[var(--muted)]">{cmd.group}</span>
                   </button>
                 ))}
               </div>
@@ -261,7 +263,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               results.initial_leads.length === 0 &&
               results.technicians.length === 0 &&
               !searching && (
-                <div className="px-2.5 py-4 text-center text-[12.5px] text-[var(--muted)]">
+                <div className="px-3 py-8 text-center text-[13px] text-[var(--muted)]">
                   No matching commands or records.
                 </div>
               )}

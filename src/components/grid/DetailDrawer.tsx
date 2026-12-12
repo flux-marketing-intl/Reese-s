@@ -18,7 +18,7 @@ export function DetailDrawer({
   headerActions,
   children,
 }: DetailDrawerProps) {
-  const [width, setWidth] = useState(480);
+  const [width, setWidth] = useState(500);
   const draggingRef = useRef(false);
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function DetailDrawer({
   useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
       if (!draggingRef.current) return;
-      const next = Math.min(760, Math.max(360, window.innerWidth - e.clientX));
+      const next = Math.min(780, Math.max(380, window.innerWidth - e.clientX));
       setWidth(next);
     };
     const onMouseUp = () => {
@@ -60,7 +60,7 @@ export function DetailDrawer({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-30 bg-black/20 lg:hidden"
+        className="fixed inset-0 z-30 bg-slate-950/35 backdrop-blur-[2px] lg:hidden"
       />
 
       <aside
@@ -69,7 +69,7 @@ export function DetailDrawer({
           width: `min(100vw, ${width}px)`,
           boxShadow: 'var(--shadow-float)',
         }}
-        className="fixed right-0 top-[44px] max-md:top-0 bottom-0 z-40 flex flex-col border-l max-md:border-l-0 border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] rounded-l-[6px] max-md:rounded-none max-md:w-full transition-ui"
+        className="fixed right-0 top-0 bottom-0 z-40 flex flex-col border-l max-md:border-l-0 border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] max-md:w-full transition-ui"
       >
         {/* Left resize handle (desktop/tablet) */}
         <div
@@ -86,9 +86,9 @@ export function DetailDrawer({
         />
 
         {/* Drawer Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3 shrink-0">
+        <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] bg-[var(--surface)] px-5 py-4 shrink-0">
           <div className="min-w-0">
-            <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text)] truncate">
+            <h2 className="text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--text)] truncate">
               {title}
             </h2>
             {subtitle && (
@@ -97,21 +97,21 @@ export function DetailDrawer({
               </div>
             )}
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {headerActions}
             <button
               type="button"
               onClick={onClose}
               aria-label="Close drawer"
-              className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer"
             >
-              <X size={14} strokeWidth={1.5} />
+              <X size={16} strokeWidth={1.75} />
             </button>
           </div>
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">{children}</div>
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">{children}</div>
       </aside>
     </>
   );

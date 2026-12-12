@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
   <style>
-    .ink { fill: #1F1B16; }
-    .acc { fill: #C8741A; }
+    .ink { fill: #0F172A; }
+    .acc { fill: #2563EB; }
     @media (prefers-color-scheme: dark) {
-      .ink { fill: #EDE7DF; }
-      .acc { fill: #E0913A; }
+      .ink { fill: #F1F5F9; }
+      .acc { fill: #3B82F6; }
     }
   </style>
   <path class="ink" d="M4 4H10V28H4Z" />

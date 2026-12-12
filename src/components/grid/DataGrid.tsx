@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Inbox } from 'lucide-react';
 import type { GridDensity } from '../../hooks/useGridPreferences';
 
 export interface DataGridProps<T extends { id: number | string }> {
@@ -70,7 +70,7 @@ export function DataGrid<T extends { id: number | string }>({
   const lastClickedIndexRef = useRef<number | null>(null);
   const [dragColId, setDragColId] = useState<string | null>(null);
 
-  const rowHeight = density === 'compact' ? 32 : 36;
+  const rowHeight = density === 'compact' ? 35 : 43;
 
   const allColumns = useMemo<ColumnDef<T, unknown>[]>(() => {
     if (!enableSelection) return columns;
@@ -80,9 +80,9 @@ export function DataGrid<T extends { id: number | string }>({
 
     const selectCol: ColumnDef<T, unknown> = {
       id: '__select__',
-      size: 36,
-      minSize: 36,
-      maxSize: 36,
+      size: 40,
+      minSize: 40,
+      maxSize: 40,
       enableResizing: false,
       enableSorting: false,
       enableHiding: false,
@@ -105,7 +105,7 @@ export function DataGrid<T extends { id: number | string }>({
               }
               onSelectedIdsChange(next);
             }}
-            className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer rounded-[2px]"
+            className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer rounded"
           />
         </div>
       ),
@@ -142,7 +142,7 @@ export function DataGrid<T extends { id: number | string }>({
                 lastClickedIndexRef.current = idx;
                 onSelectedIdsChange(next);
               }}
-              className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer rounded-[2px]"
+              className="h-3.5 w-3.5 accent-[var(--accent)] cursor-pointer rounded"
             />
           </div>
         );
@@ -197,7 +197,6 @@ export function DataGrid<T extends { id: number | string }>({
 
       if (isEditing) return;
 
-      // Ignore if a Radix dialog or menu is open
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
 
       if (e.key === '/') {
@@ -279,7 +278,6 @@ export function DataGrid<T extends { id: number | string }>({
   };
 
   const visibleCols = table.getVisibleLeafColumns();
-  // First data column id (after optional __select__) is sticky on 768-1024px
   const firstDataColId = visibleCols.find((c) => c.id !== '__select__')?.id;
 
   const virtualItems = rowVirtualizer.getVirtualItems();
@@ -290,284 +288,300 @@ export function DataGrid<T extends { id: number | string }>({
       : 0;
 
   return (
-    <Tooltip.Provider delayDuration={380}>
-      {/* Desktop & Tablet Data Grid (>= 768px) */}
-      <div
-        ref={scrollParentRef}
-        className="hidden md:block flex-1 min-h-0 overflow-auto border-t border-[var(--hairline)] bg-[var(--bg)]"
-      >
-        <table
-          className="w-full border-collapse table-fixed text-[12.5px] tabular-nums"
-          style={{ minWidth: Math.max(table.getTotalSize(), 960) }}
+    <Tooltip.Provider delayDuration={360}>
+      {/* Framed Desktop & Tablet Data Grid (>= 768px) */}
+      <div className="hidden md:flex flex-1 min-h-0 px-4 md:px-6 pb-2">
+        <div
+          ref={scrollParentRef}
+          className="flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+          style={{ boxShadow: 'var(--shadow-xs)' }}
         >
-          <thead className="sticky top-0 z-20 bg-[var(--bg)]">
-            {table.getHeaderGroups().map((hg) => (
-              <tr key={hg.id} className="h-[34px] border-b border-[var(--hairline)]">
-                {hg.headers.map((header) => {
-                  const isSelect = header.column.id === '__select__';
-                  const isFirstData = header.column.id === firstDataColId;
-                  const sorted = header.column.getIsSorted();
-                  const canSort = header.column.getCanSort();
+          <table
+            className="w-full border-collapse table-fixed text-[13px] tabular-nums"
+            style={{ minWidth: Math.max(table.getTotalSize(), 960) }}
+          >
+            <thead className="sticky top-0 z-20 bg-[var(--surface-subtle)]">
+              {table.getHeaderGroups().map((hg) => (
+                <tr key={hg.id} className="h-[40px] border-b border-[var(--hairline)]">
+                  {hg.headers.map((header) => {
+                    const isSelect = header.column.id === '__select__';
+                    const isFirstData = header.column.id === firstDataColId;
+                    const sorted = header.column.getIsSorted();
+                    const canSort = header.column.getCanSort();
 
-                  const stickyClasses = isSelect
-                    ? 'md:sticky md:left-0 lg:static md:z-30 bg-[var(--bg)]'
-                    : isFirstData
-                      ? `md:sticky ${enableSelection ? 'md:left-[36px]' : 'md:left-0'} lg:static md:z-30 bg-[var(--bg)] md:shadow-[1px_0_0_var(--hairline)] lg:shadow-none`
-                      : '';
+                    const stickyClasses = isSelect
+                      ? 'md:sticky md:left-0 lg:static md:z-30 bg-[var(--surface-subtle)]'
+                      : isFirstData
+                        ? `md:sticky ${enableSelection ? 'md:left-[40px]' : 'md:left-0'} lg:static md:z-30 bg-[var(--surface-subtle)] md:shadow-[1px_0_0_var(--hairline)] lg:shadow-none`
+                        : '';
 
-                  return (
-                    <th
-                      key={header.id}
-                      draggable={!isSelect}
-                      onDragStart={() => setDragColId(header.column.id)}
-                      onDragOver={(e) => {
-                        if (!isSelect) e.preventDefault();
-                      }}
-                      onDrop={() => handleColDrop(header.column.id)}
-                      style={{ width: header.getSize() }}
-                      className={`group relative select-none px-2.5 text-left text-[11.5px] font-medium text-[var(--muted)] border-b border-[var(--hairline)] ${stickyClasses}`}
-                    >
-                      {isSelect ? (
-                        flexRender(header.column.columnDef.header, header.getContext())
-                      ) : (
-                        <div className="flex items-center justify-between gap-1 min-w-0">
-                          <button
-                            type="button"
-                            disabled={!canSort}
-                            onClick={header.column.getToggleSortingHandler()}
-                            className={`flex items-center gap-1 min-w-0 truncate text-left ${
-                              canSort ? 'cursor-pointer hover:text-[var(--text)]' : 'cursor-default'
-                            }`}
-                          >
-                            <span className="truncate">
-                              {flexRender(header.column.columnDef.header, header.getContext())}
-                            </span>
-                            {canSort && (
-                              <span className="shrink-0">
-                                {sorted === 'asc' ? (
-                                  <ArrowUp size={12} strokeWidth={1.5} className="text-[var(--accent)]" />
-                                ) : sorted === 'desc' ? (
-                                  <ArrowDown size={12} strokeWidth={1.5} className="text-[var(--accent)]" />
-                                ) : (
-                                  <ArrowUpDown
-                                    size={12}
-                                    strokeWidth={1.5}
-                                    className="opacity-0 group-hover:opacity-60 transition-ui"
-                                  />
-                                )}
+                    return (
+                      <th
+                        key={header.id}
+                        draggable={!isSelect}
+                        onDragStart={() => setDragColId(header.column.id)}
+                        onDragOver={(e) => {
+                          if (!isSelect) e.preventDefault();
+                        }}
+                        onDrop={() => handleColDrop(header.column.id)}
+                        style={{ width: header.getSize() }}
+                        className={`group relative select-none px-3 text-left text-[12px] font-semibold text-[var(--muted)] border-b border-[var(--hairline)] ${stickyClasses}`}
+                      >
+                        {isSelect ? (
+                          flexRender(header.column.columnDef.header, header.getContext())
+                        ) : (
+                          <div className="flex items-center justify-between gap-1 min-w-0">
+                            <button
+                              type="button"
+                              disabled={!canSort}
+                              onClick={header.column.getToggleSortingHandler()}
+                              className={`flex items-center gap-1.5 min-w-0 truncate text-left transition-ui ${
+                                canSort ? 'cursor-pointer hover:text-[var(--text)]' : 'cursor-default'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {flexRender(header.column.columnDef.header, header.getContext())}
                               </span>
-                            )}
-                          </button>
-                        </div>
-                      )}
+                              {canSort && (
+                                <span className="shrink-0">
+                                  {sorted === 'asc' ? (
+                                    <ArrowUp size={13} strokeWidth={2} className="text-[var(--accent)]" />
+                                  ) : sorted === 'desc' ? (
+                                    <ArrowDown size={13} strokeWidth={2} className="text-[var(--accent)]" />
+                                  ) : (
+                                    <ArrowUpDown
+                                      size={12}
+                                      strokeWidth={1.75}
+                                      className="opacity-0 group-hover:opacity-60 transition-ui"
+                                    />
+                                  )}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        )}
 
-                      {header.column.getCanResize() && (
-                        <div
-                          onMouseDown={header.getResizeHandler()}
-                          onTouchStart={header.getResizeHandler()}
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute right-0 top-1 bottom-1 w-1 cursor-col-resize select-none touch-none ${
-                            header.column.getIsResizing()
-                              ? 'bg-[var(--accent)]'
-                              : 'opacity-0 group-hover:opacity-100 bg-[var(--hairline)]'
-                          }`}
-                        />
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            ))}
-          </thead>
-
-          <tbody>
-            {loading && (
-              Array.from({ length: 10 }).map((_, idx) => (
-                <tr key={`sk-${idx}`} style={{ height: rowHeight }} className="border-b border-[var(--hairline)]">
-                  {visibleCols.map((col) => (
-                    <td key={`${col.id}-${idx}`} className="px-2.5">
-                      <div className="h-3 w-[70%] rounded-[2px] bg-[var(--hairline)] animate-pulse" />
-                    </td>
-                  ))}
+                        {header.column.getCanResize() && (
+                          <div
+                            onMouseDown={header.getResizeHandler()}
+                            onTouchStart={header.getResizeHandler()}
+                            onClick={(e) => e.stopPropagation()}
+                            className={`absolute right-0 top-1.5 bottom-1.5 w-[3px] rounded-full cursor-col-resize select-none touch-none transition-ui ${
+                              header.column.getIsResizing()
+                                ? 'bg-[var(--accent)] opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 bg-[var(--border-strong)]'
+                            }`}
+                          />
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
-              ))
-            )}
+              ))}
+            </thead>
 
-            {!loading && error && (
-              <tr className="border-b border-[var(--hairline)]">
-                <td colSpan={visibleCols.length} className="px-4 py-3 text-[12.5px] text-[var(--status-brick)]">
-                  <span>{error}</span>
-                  {onRetry && (
-                    <button
-                      type="button"
-                      onClick={onRetry}
-                      className="ml-2 underline text-[var(--accent)] cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  )}
-                </td>
-              </tr>
-            )}
-
-            {!loading && !error && rows.length === 0 && (
-              <tr className="border-b border-[var(--hairline)]">
-                <td colSpan={visibleCols.length} className="px-4 py-6 text-[12.5px] text-[var(--muted)]">
-                  {emptyMessage}
-                </td>
-              </tr>
-            )}
-
-            {!loading && !error && rows.length > 0 && (
-              <>
-                {paddingTop > 0 && (
-                  <tr>
-                    <td colSpan={visibleCols.length} style={{ height: paddingTop }} />
+            <tbody>
+              {loading &&
+                Array.from({ length: 10 }).map((_, idx) => (
+                  <tr
+                    key={`sk-${idx}`}
+                    style={{ height: rowHeight }}
+                    className="border-b border-[var(--hairline)]"
+                  >
+                    {visibleCols.map((col) => (
+                      <td key={`${col.id}-${idx}`} className="px-3">
+                        <div className="h-3 w-[68%] rounded bg-[var(--hairline)] animate-pulse" />
+                      </td>
+                    ))}
                   </tr>
-                )}
-                {virtualItems.map((vRow) => {
-                  const row = rows[vRow.index];
-                  const isSelected = selectedIds?.has(row.original.id) ?? false;
-                  const isActive = activeRowId === row.original.id;
-                  const rowBg = isSelected
-                    ? 'bg-[var(--surface-selected)]'
-                    : isActive
-                      ? 'bg-[var(--surface-hover)]'
-                      : 'bg-[var(--bg)] hover:bg-[var(--surface-hover)]';
+                ))}
 
-                  return (
-                    <tr
-                      key={row.id}
-                      data-index={vRow.index}
-                      data-row-id={row.original.id}
-                      style={{ height: rowHeight }}
-                      onClick={(e) => {
-                        if (enableSelection && e.shiftKey && onSelectedIdsChange) {
-                          const next = new Set(selectedIds);
-                          const start =
-                            lastClickedIndexRef.current !== null
-                              ? Math.min(lastClickedIndexRef.current, vRow.index)
-                              : vRow.index;
-                          const end =
-                            lastClickedIndexRef.current !== null
-                              ? Math.max(lastClickedIndexRef.current, vRow.index)
-                              : vRow.index;
-                          for (let i = start; i <= end; i++) {
-                            const item = data[i];
-                            if (item) next.add(item.id);
+              {!loading && error && (
+                <tr className="border-b border-[var(--hairline)]">
+                  <td colSpan={visibleCols.length} className="px-5 py-6 text-[13px] text-[var(--status-brick)]">
+                    <span>{error}</span>
+                    {onRetry && (
+                      <button
+                        type="button"
+                        onClick={onRetry}
+                        className="ml-3 font-medium underline underline-offset-2 text-[var(--accent)] cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
+
+              {!loading && !error && rows.length === 0 && (
+                <tr>
+                  <td colSpan={visibleCols.length} className="px-6 py-14 text-center">
+                    <div className="inline-flex flex-col items-center gap-2 text-[var(--muted)]">
+                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--muted)]">
+                        <Inbox size={18} strokeWidth={1.75} />
+                      </span>
+                      <span className="text-[13px]">{emptyMessage}</span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+
+              {!loading && !error && rows.length > 0 && (
+                <>
+                  {paddingTop > 0 && (
+                    <tr>
+                      <td colSpan={visibleCols.length} style={{ height: paddingTop }} />
+                    </tr>
+                  )}
+                  {virtualItems.map((vRow) => {
+                    const row = rows[vRow.index];
+                    const isSelected = selectedIds?.has(row.original.id) ?? false;
+                    const isActive = activeRowId === row.original.id;
+                    const rowBg = isSelected
+                      ? 'bg-[var(--surface-selected)]'
+                      : isActive
+                        ? 'bg-[var(--surface-hover)]'
+                        : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)]';
+
+                    return (
+                      <tr
+                        key={row.id}
+                        data-index={vRow.index}
+                        data-row-id={row.original.id}
+                        style={{ height: rowHeight }}
+                        onClick={(e) => {
+                          if (enableSelection && e.shiftKey && onSelectedIdsChange) {
+                            const next = new Set(selectedIds);
+                            const start =
+                              lastClickedIndexRef.current !== null
+                                ? Math.min(lastClickedIndexRef.current, vRow.index)
+                                : vRow.index;
+                            const end =
+                              lastClickedIndexRef.current !== null
+                                ? Math.max(lastClickedIndexRef.current, vRow.index)
+                                : vRow.index;
+                            for (let i = start; i <= end; i++) {
+                              const item = data[i];
+                              if (item) next.add(item.id);
+                            }
+                            lastClickedIndexRef.current = vRow.index;
+                            onSelectedIdsChange(next);
+                            onActiveRowChange?.(row.original);
+                            return;
                           }
                           lastClickedIndexRef.current = vRow.index;
-                          onSelectedIdsChange(next);
                           onActiveRowChange?.(row.original);
-                          return;
-                        }
-                        lastClickedIndexRef.current = vRow.index;
-                        onActiveRowChange?.(row.original);
-                        onOpenRow(row.original);
-                      }}
-                      className={`group cursor-pointer border-b border-[var(--hairline)] ${rowBg}`}
-                    >
-                      {row.getVisibleCells().map((cell) => {
-                        const isSelect = cell.column.id === '__select__';
-                        const isFirstData = cell.column.id === firstDataColId;
-                        const stickyBg = isSelected
-                          ? 'bg-[var(--surface-selected)]'
-                          : isActive
-                            ? 'bg-[var(--surface-hover)]'
-                            : 'bg-[var(--bg)] group-hover:bg-[var(--surface-hover)]';
+                          onOpenRow(row.original);
+                        }}
+                        className={`group cursor-pointer border-b border-[var(--hairline)] last:border-b-0 transition-colors duration-100 ${rowBg}`}
+                      >
+                        {row.getVisibleCells().map((cell) => {
+                          const isSelect = cell.column.id === '__select__';
+                          const isFirstData = cell.column.id === firstDataColId;
+                          const stickyBg = isSelected
+                            ? 'bg-[var(--surface-selected)]'
+                            : isActive
+                              ? 'bg-[var(--surface-hover)]'
+                              : 'bg-[var(--surface)] group-hover:bg-[var(--surface-hover)]';
 
-                        const stickyClasses = isSelect
-                          ? `md:sticky md:left-0 lg:static md:z-10 ${stickyBg}`
-                          : isFirstData
-                            ? `md:sticky ${enableSelection ? 'md:left-[36px]' : 'md:left-0'} lg:static md:z-10 ${stickyBg} md:shadow-[1px_0_0_var(--hairline)] lg:shadow-none`
-                            : '';
+                          const stickyClasses = isSelect
+                            ? `md:sticky md:left-0 lg:static md:z-10 ${stickyBg}`
+                            : isFirstData
+                              ? `md:sticky ${enableSelection ? 'md:left-[40px]' : 'md:left-0'} lg:static md:z-10 ${stickyBg} md:shadow-[1px_0_0_var(--hairline)] lg:shadow-none`
+                              : '';
 
-                        return (
-                          <td
-                            key={cell.id}
-                            style={{ width: cell.column.getSize() }}
-                            className={`px-2.5 align-middle truncate ${stickyClasses}`}
-                          >
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                          </td>
-                        );
-                      })}
+                          return (
+                            <td
+                              key={cell.id}
+                              style={{ width: cell.column.getSize() }}
+                              className={`px-3 align-middle truncate ${stickyClasses}`}
+                            >
+                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                  {paddingBottom > 0 && (
+                    <tr>
+                      <td colSpan={visibleCols.length} style={{ height: paddingBottom }} />
                     </tr>
-                  );
-                })}
-                {paddingBottom > 0 && (
-                  <tr>
-                    <td colSpan={visibleCols.length} style={{ height: paddingBottom }} />
-                  </tr>
-                )}
-              </>
-            )}
-          </tbody>
-        </table>
+                  )}
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      {/* Mobile Two-Line Hairline List (< 768px) */}
-      <div className="md:hidden flex-1 min-h-0 overflow-y-auto border-t border-[var(--hairline)] bg-[var(--bg)]">
-        {loading &&
-          Array.from({ length: 8 }).map((_, idx) => (
-            <div key={`msk-${idx}`} className="border-b border-[var(--hairline)] px-3 py-3 space-y-2">
-              <div className="h-3.5 w-[55%] rounded-[2px] bg-[var(--hairline)] animate-pulse" />
-              <div className="h-3 w-[80%] rounded-[2px] bg-[var(--hairline)] animate-pulse" />
-            </div>
-          ))}
-
-        {!loading && error && (
-          <div className="border-b border-[var(--hairline)] px-3 py-4 text-[12.5px] text-[var(--status-brick)]">
-            <span>{error}</span>
-            {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="ml-2 underline text-[var(--accent)] min-h-[40px] px-1"
-              >
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-
-        {!loading && !error && data.length === 0 && (
-          <div className="border-b border-[var(--hairline)] px-3 py-6 text-[12.5px] text-[var(--muted)]">
-            {emptyMessage}
-          </div>
-        )}
-
-        {!loading &&
-          !error &&
-          data.map((row) => {
-            const isSelected = selectedIds?.has(row.id) ?? false;
-            return (
-              <div
-                key={`mob-${row.id}`}
-                onClick={() => {
-                  onActiveRowChange?.(row);
-                  onOpenRow(row);
-                }}
-                className={`border-b border-[var(--hairline)] px-3 py-2.5 min-h-[56px] cursor-pointer ${
-                  isSelected ? 'bg-[var(--surface-selected)]' : 'active:bg-[var(--surface-hover)]'
-                }`}
-              >
-                {renderMobileRow(
-                  row,
-                  isSelected,
-                  enableSelection && onSelectedIdsChange
-                    ? (e) => {
-                        e.stopPropagation();
-                        const next = new Set(selectedIds);
-                        if (next.has(row.id)) next.delete(row.id);
-                        else next.add(row.id);
-                        onSelectedIdsChange(next);
-                      }
-                    : undefined,
-                )}
+      {/* Mobile Two-Line Framed List (< 768px) */}
+      <div className="md:hidden flex-1 min-h-0 px-3 pb-2 flex flex-col">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)]"
+          style={{ boxShadow: 'var(--shadow-xs)' }}
+        >
+          {loading &&
+            Array.from({ length: 8 }).map((_, idx) => (
+              <div key={`msk-${idx}`} className="border-b border-[var(--hairline)] px-4 py-3.5 space-y-2">
+                <div className="h-3.5 w-[55%] rounded bg-[var(--hairline)] animate-pulse" />
+                <div className="h-3 w-[80%] rounded bg-[var(--hairline)] animate-pulse" />
               </div>
-            );
-          })}
+            ))}
+
+          {!loading && error && (
+            <div className="px-4 py-5 text-[13px] text-[var(--status-brick)]">
+              <span>{error}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="ml-2 font-medium underline text-[var(--accent)] min-h-[40px] px-1"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {!loading && !error && data.length === 0 && (
+            <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
+              {emptyMessage}
+            </div>
+          )}
+
+          {!loading &&
+            !error &&
+            data.map((row) => {
+              const isSelected = selectedIds?.has(row.id) ?? false;
+              return (
+                <div
+                  key={`mob-${row.id}`}
+                  onClick={() => {
+                    onActiveRowChange?.(row);
+                    onOpenRow(row);
+                  }}
+                  className={`border-b border-[var(--hairline)] last:border-b-0 px-4 py-3 min-h-[58px] cursor-pointer transition-colors ${
+                    isSelected ? 'bg-[var(--surface-selected)]' : 'active:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  {renderMobileRow(
+                    row,
+                    isSelected,
+                    enableSelection && onSelectedIdsChange
+                      ? (e) => {
+                          e.stopPropagation();
+                          const next = new Set(selectedIds);
+                          if (next.has(row.id)) next.delete(row.id);
+                          else next.add(row.id);
+                          onSelectedIdsChange(next);
+                        }
+                      : undefined,
+                  )}
+                </div>
+              );
+            })}
+        </div>
       </div>
     </Tooltip.Provider>
   );
@@ -600,8 +614,8 @@ export function TruncatedCell({
         <Tooltip.Content
           side="top"
           align="start"
-          sideOffset={4}
-          className="z-50 max-w-[380px] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] text-[var(--text)] break-words"
+          sideOffset={6}
+          className="z-50 max-w-[380px] rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 py-2 text-[12.5px] text-[var(--text)] break-words"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           {value}

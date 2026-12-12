@@ -461,9 +461,9 @@ export function TechniciansPage() {
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-3 md:px-4 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
             Technicians
           </h1>
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
@@ -479,18 +479,18 @@ export function TechniciansPage() {
             setDialogOpen(true);
           }}
         >
-          <Plus size={14} strokeWidth={1.5} />
+          <Plus size={14} strokeWidth={1.75} />
           <span>Add Technician</span>
         </Button>
       </div>
 
       {/* Toolbar */}
-      <div className="shrink-0 px-3 md:px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-t border-[var(--hairline)]">
-        <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
+      <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)] border-t border-[var(--hairline)]">
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
           <div className="relative w-full sm:w-64">
             <Search
               size={14}
-              strokeWidth={1.5}
+              strokeWidth={1.75}
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
             />
             <input
@@ -500,17 +500,17 @@ export function TechniciansPage() {
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search name, business, remarks (/)"
               aria-label="Search technicians"
-              className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)]"
+              className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
             />
           </div>
 
           <Popover.Root>
             <Popover.Trigger asChild>
               <Button size="sm" variant="secondary">
-                <Filter size={13} strokeWidth={1.5} className="text-[var(--muted)]" />
+                <Filter size={13} strokeWidth={1.75} className="text-[var(--muted)]" />
                 <span>Filters</span>
                 {activeFiltersCount > 0 && (
-                  <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
+                  <span className="font-mono-tabular text-[11.5px] font-semibold text-[var(--accent)]">
                     {activeFiltersCount}
                   </span>
                 )}
@@ -520,11 +520,11 @@ export function TechniciansPage() {
               <Popover.Content
                 align="start"
                 sideOffset={6}
-                className="z-50 w-[min(280px,calc(100vw-24px))] rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] p-3 space-y-2.5 text-[12px]"
+                className="z-50 w-[min(296px,calc(100vw-24px))] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3.5 space-y-3 text-[12.5px]"
                 style={{ boxShadow: 'var(--shadow-float)' }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-medium text-[var(--text)]">Filter Technicians</span>
+                  <span className="font-semibold text-[var(--text)]">Filter Technicians</span>
                   {activeFiltersCount > 0 && (
                     <button
                       type="button"
@@ -533,7 +533,7 @@ export function TechniciansPage() {
                         setServiceFilter('');
                         setPage(1);
                       }}
-                      className="text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+                      className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
                     >
                       Clear all
                     </button>
@@ -541,14 +541,14 @@ export function TechniciansPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Area</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Area</label>
                   <select
                     value={areaFilter}
                     onChange={(e) => {
                       setAreaFilter(e.target.value);
                       setPage(1);
                     }}
-                    className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                    className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                   >
                     <option value="">All areas</option>
                     {(filterOptionsQuery.data?.areas ?? []).map((a) => (
@@ -560,14 +560,14 @@ export function TechniciansPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] text-[var(--muted)]">Service</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Service</label>
                   <select
                     value={serviceFilter}
                     onChange={(e) => {
                       setServiceFilter(e.target.value);
                       setPage(1);
                     }}
-                    className="h-7 max-md:h-10 w-full rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] px-2 text-[12px]"
+                    className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                   >
                     <option value="">All services</option>
                     {(filterOptionsQuery.data?.services ?? []).map((s) => (
@@ -588,11 +588,11 @@ export function TechniciansPage() {
                 setAreaFilter('');
                 setPage(1);
               }}
-              className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+              className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
             >
               <span className="text-[var(--muted)]">Area:</span>
-              <span>{areaFilter}</span>
-              <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+              <span className="font-medium">{areaFilter}</span>
+              <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
             </button>
           )}
           {serviceFilter && (
@@ -602,11 +602,11 @@ export function TechniciansPage() {
                 setServiceFilter('');
                 setPage(1);
               }}
-              className="inline-flex h-7 max-md:h-10 items-center gap-1 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface)] px-2 text-[11.5px] cursor-pointer hover:bg-[var(--surface-hover)]"
+              className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
             >
               <span className="text-[var(--muted)]">Service:</span>
-              <span>{serviceFilter}</span>
-              <X size={12} strokeWidth={1.5} className="text-[var(--muted)]" />
+              <span className="font-medium">{serviceFilter}</span>
+              <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
             </button>
           )}
         </div>
@@ -840,18 +840,20 @@ export function TechniciansPage() {
         }}
       >
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
           <Dialog.Content
             aria-label="Confirm technician deletion"
-            className="fixed left-1/2 top-1/2 z-50 w-[min(400px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+            className="fixed left-1/2 top-1/2 z-50 w-[min(410px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            <Dialog.Title className="text-[14px] font-semibold">Delete Technician</Dialog.Title>
-            <Dialog.Description className="mt-2 text-[12.5px] text-[var(--muted)]">
+            <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em]">
+              Delete Technician
+            </Dialog.Title>
+            <Dialog.Description className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">
               Remove <strong className="text-[var(--text)]">{deleteTarget?.tech_name}</strong> from
               the directory? This action cannot be undone.
             </Dialog.Description>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="mt-5 flex justify-end gap-2">
               <Dialog.Close asChild>
                 <Button type="button" variant="secondary">
                   Cancel

@@ -108,20 +108,20 @@ export function DuplicateDetailsDialog({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Duplicate Details"
-          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(860px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface)] p-4 text-[var(--text)]"
+          className="fixed left-1/2 top-1/2 z-50 max-h-[90vh] w-[min(880px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-5 text-[var(--text)]"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           {/* Header */}
-          <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--hairline)]">
+          <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-[var(--hairline)]">
             <div className="min-w-0">
-              <Dialog.Title className="text-[14px] font-semibold text-[var(--text)]">
+              <Dialog.Title className="text-[15.5px] font-semibold tracking-[-0.015em] text-[var(--text)]">
                 Duplicate Details
               </Dialog.Title>
               {post && (
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--muted)]">
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[var(--muted)]">
                   <span>
                     Matched by: <strong className="text-[var(--text)]">{matchLabel}</strong>
                   </span>
@@ -133,9 +133,9 @@ export function DuplicateDetailsDialog({
               <button
                 type="button"
                 aria-label="Close dialog"
-                className="inline-flex h-7 w-7 max-md:h-10 max-md:w-10 items-center justify-center rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer shrink-0"
+                className="inline-flex h-8 w-8 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] transition-ui cursor-pointer shrink-0"
               >
-                <X size={14} strokeWidth={1.5} />
+                <X size={15} strokeWidth={1.75} />
               </button>
             </Dialog.Close>
           </div>
@@ -187,8 +187,8 @@ export function DuplicateDetailsDialog({
                   </dl>
 
                   <div>
-                    <div className="mb-1 text-[11px] text-[var(--muted)]">Post Text</div>
-                    <div className="max-h-44 overflow-y-auto rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+                    <div className="mb-1 text-[11.5px] font-medium text-[var(--muted)]">Post Text</div>
+                    <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--hairline)] bg-[var(--bg)] p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap">
                       {post.post_text}
                     </div>
                   </div>
@@ -283,8 +283,8 @@ export function DuplicateDetailsDialog({
                       </dl>
 
                       <div>
-                        <div className="mb-1 text-[11px] text-[var(--muted)]">Post Text</div>
-                        <div className="max-h-44 overflow-y-auto rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+                        <div className="mb-1 text-[11.5px] font-medium text-[var(--muted)]">Post Text</div>
+                        <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--hairline)] bg-[var(--bg)] p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap">
                           {origDisplay.post_text}
                         </div>
                       </div>
