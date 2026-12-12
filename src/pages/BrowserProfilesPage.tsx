@@ -24,6 +24,7 @@ import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
 import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { StatusDot } from '../components/ui/StatusDot';
 import { GroupsManager } from '../components/profiles/GroupsManager';
 import { ProfilePerformanceTab } from '../components/profiles/ProfilePerformanceTab';
@@ -93,6 +94,10 @@ export function BrowserProfilesPage() {
   const [noteFor, setNoteFor] = useState<BrowserProfile | null>(null);
   const [howToOpen, setHowToOpen] = useState(false);
   const [downloadingBridge, setDownloadingBridge] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
+  >(null);
+  const [deletingProfiles, setDeletingProfiles] = useState(false);
 
   const {
     density,
@@ -351,28 +356,42 @@ export function BrowserProfilesPage() {
   );
 
   const handleDelete = useCallback(
-    async (p: BrowserProfile) => {
+    (p: BrowserProfile) => {
       if (!isAdmin) return;
-      if (!window.confirm(`Delete profile "${p.profile_name}"?`)) return;
-      const { error } = await supabase.from('browser_profiles').delete().eq('id', p.id);
-      if (error) return toast(error.message, 'error');
-      if (drawerProfile?.id === p.id) setDrawerProfile(null);
-      toast('Profile deleted');
-      void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
+      setDeleteTarget({ mode: 'single', profile: p });
     },
-    [drawerProfile?.id, isAdmin, queryClient, toast],
+    [isAdmin],
   );
 
-  const handleDeleteSelected = async () => {
+  const handleDeleteSelected = () => {
     if (!isAdmin) return;
     const ids = Array.from(selectedIds).map(String);
     if (ids.length === 0) return;
-    if (!window.confirm(`Delete ${ids.length} selected profile${ids.length === 1 ? '' : 's'}?`)) {
+    setDeleteTarget({ mode: 'bulk', ids });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !isAdmin) return;
+    setDeletingProfiles(true);
+    if (deleteTarget.mode === 'single') {
+      const p = deleteTarget.profile;
+      const { error } = await supabase.from('browser_profiles').delete().eq('id', p.id);
+      setDeletingProfiles(false);
+      if (error) return toast(error.message, 'error');
+      if (drawerProfile?.id === p.id) setDrawerProfile(null);
+      setDeleteTarget(null);
+      toast('Profile deleted');
+      void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
       return;
     }
+
+    const { ids } = deleteTarget;
     const { error } = await supabase.from('browser_profiles').delete().in('id', ids);
+    setDeletingProfiles(false);
     if (error) return toast(error.message, 'error');
     setSelectedIds(new Set());
+    if (drawerProfile && ids.includes(drawerProfile.id)) setDrawerProfile(null);
+    setDeleteTarget(null);
     toast(`Deleted ${ids.length} ${ids.length === 1 ? 'profile' : 'profiles'}`);
     void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
   };
@@ -639,7 +658,7 @@ export function BrowserProfilesPage() {
                   setProfileView(id);
                   setSelectedIds(new Set());
                 }}
-                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                className={`relative flex items-center gap-1.5 py-2.5 max-md:min-h-[44px] text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
                   isActive
                     ? 'font-semibold text-[var(--accent)]'
                     : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
@@ -824,17 +843,32 @@ export function BrowserProfilesPage() {
           error={profilesQuery.isError ? (profilesQuery.error as Error).message : null}
           onRetry={() => void profilesQuery.refetch()}
           emptyMessage="No ixBrowser profiles match this view."
+          emptyActionLabel={
+            searchInput.trim() || addedDateFilter ? 'Reset search & filters' : undefined
+          }
+          onEmptyAction={
+            searchInput.trim() || addedDateFilter
+              ? () => {
+                  setSearchInput('');
+                  setAddedDateFilter('');
+                }
+              : undefined
+          }
           renderMobileRow={(p, isSelected, onToggleSelect) => (
             <div className="flex items-start gap-2.5">
               {onToggleSelect && (
-                <input
-                  type="checkbox"
-                  checked={isSelected}
-                  onChange={() => {}}
+                <div
                   onClick={onToggleSelect}
-                  aria-label={`Select ${p.profile_name}`}
-                  className="mt-1 h-4 w-4 accent-[var(--accent)] shrink-0"
-                />
+                  className="-m-2 flex h-11 w-11 shrink-0 items-center justify-center cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => {}}
+                    aria-label={`Select ${p.profile_name}`}
+                    className="h-4 w-4 accent-[var(--accent)] pointer-events-none"
+                  />
+                </div>
               )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
@@ -1034,6 +1068,41 @@ export function BrowserProfilesPage() {
       />
 
       <HowToFindProfileIdDialog open={howToOpen} onOpenChange={setHowToOpen} />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={
+          deleteTarget?.mode === 'bulk'
+            ? `Delete ${deleteTarget.ids.length} ${deleteTarget.ids.length === 1 ? 'Profile' : 'Profiles'}`
+            : 'Delete Profile'
+        }
+        description={
+          deleteTarget?.mode === 'single' ? (
+            <>
+              Permanently delete profile{' '}
+              <strong className="text-[var(--text)]">{deleteTarget.profile.profile_name}</strong>?
+              This action cannot be undone.
+            </>
+          ) : deleteTarget?.mode === 'bulk' ? (
+            <>
+              Permanently delete{' '}
+              <strong className="text-[var(--text)]">
+                {deleteTarget.ids.length} selected{' '}
+                {deleteTarget.ids.length === 1 ? 'profile' : 'profiles'}
+              </strong>
+              ? This action cannot be undone.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete"
+        confirmingLabel="Deleting..."
+        variant="danger"
+        busy={deletingProfiles}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

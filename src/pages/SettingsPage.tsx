@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -64,7 +64,7 @@ export function SettingsPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                className={`relative py-2.5 max-md:min-h-[44px] inline-flex items-center text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
                   isActive
                     ? 'font-semibold text-[var(--accent)]'
                     : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
@@ -525,6 +525,9 @@ function AiSettingsSection() {
   const [intervalMinutes, setIntervalMinutes] = useState('5');
   const [batchSize, setBatchSize] = useState('50');
   const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
   const [runningNow, setRunningNow] = useState(false);
 
   useEffect(() => {
@@ -536,25 +539,55 @@ function AiSettingsSection() {
     }
   }, [settingsQuery.data]);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    };
+  }, []);
+
+  const persistAiSettings = async (opts?: { silent?: boolean; overrideAutoEnabled?: boolean }) => {
+    const silent = Boolean(opts?.silent);
+    const nextEnabled =
+      opts?.overrideAutoEnabled !== undefined ? opts.overrideAutoEnabled : autoEnabled;
+    const trimmedPrompt = prompt.trim();
     const parsedInterval = Number(intervalMinutes);
     const parsedBatch = Number(batchSize);
+
     if (!Number.isInteger(parsedInterval) || parsedInterval < 1 || parsedInterval > 60) {
-      toast('Interval must be a whole number between 1 and 60 minutes', 'error');
+      const msg = 'Interval must be a whole number between 1 and 60 minutes';
+      setSaveStatus('error');
+      setSaveError(msg);
+      if (!silent) toast(msg, 'error');
       return;
     }
     if (!Number.isInteger(parsedBatch) || parsedBatch < 10 || parsedBatch > 50) {
-      toast('Batch size must be a whole number between 10 and 50 posts', 'error');
+      const msg = 'Batch size must be a whole number between 10 and 50 posts';
+      setSaveStatus('error');
+      setSaveError(msg);
+      if (!silent) toast(msg, 'error');
+      return;
+    }
+
+    const current = settingsQuery.data;
+    if (
+      silent &&
+      current &&
+      trimmedPrompt === current.ai_system_prompt.trim() &&
+      nextEnabled === Boolean(current.ai_auto_enabled) &&
+      parsedInterval === (current.ai_auto_interval_minutes ?? 5) &&
+      parsedBatch === (current.ai_auto_batch_size ?? 50)
+    ) {
       return;
     }
 
     setSaving(true);
+    setSaveStatus('saving');
+    setSaveError(null);
     const { error } = await supabase
       .from('settings')
       .update({
-        ai_system_prompt: prompt.trim(),
-        ai_auto_enabled: autoEnabled,
+        ai_system_prompt: trimmedPrompt,
+        ai_auto_enabled: nextEnabled,
         ai_auto_interval_minutes: parsedInterval,
         ai_auto_batch_size: parsedBatch,
         updated_by: user?.id ?? null,
@@ -569,7 +602,7 @@ function AiSettingsSection() {
         entity_type: 'settings',
         entity_id: '1',
         details: {
-          ai_auto_enabled: autoEnabled,
+          ai_auto_enabled: nextEnabled,
           ai_auto_interval_minutes: parsedInterval,
           ai_auto_batch_size: parsedBatch,
         },
@@ -578,15 +611,27 @@ function AiSettingsSection() {
     setSaving(false);
 
     if (error) {
+      setSaveStatus('error');
+      setSaveError(error.message);
       toast(error.message, 'error');
       return;
     }
 
-    toast('AI classification settings saved');
+    setSaveStatus('saved');
+    if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => {
+      setSaveStatus((cur) => (cur === 'saved' ? 'idle' : cur));
+    }, 2200);
+    if (!silent) toast('AI classification settings saved');
     void queryClient.invalidateQueries({ queryKey: ['admin_settings'] });
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_runs'] });
     void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistAiSettings({ silent: false });
   };
 
   const handleRunNow = async () => {
@@ -648,6 +693,7 @@ function AiSettingsSection() {
             rows={10}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onBlur={() => void persistAiSettings({ silent: true })}
           />
         </div>
 
@@ -689,7 +735,11 @@ function AiSettingsSection() {
             <input
               type="checkbox"
               checked={autoEnabled}
-              onChange={(e) => setAutoEnabled(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoEnabled(next);
+                void persistAiSettings({ silent: true, overrideAutoEnabled: next });
+              }}
               className="h-4 w-4 rounded accent-[var(--accent)]"
             />
             <span>Enable automatic classification</span>
@@ -709,7 +759,14 @@ function AiSettingsSection() {
                 min={1}
                 max={60}
                 value={intervalMinutes}
-                onChange={(e) => setIntervalMinutes(e.target.value)}
+                onChange={(e) => {
+                  setIntervalMinutes(e.target.value);
+                  if (saveStatus === 'error') {
+                    setSaveStatus('idle');
+                    setSaveError(null);
+                  }
+                }}
+                onBlur={() => void persistAiSettings({ silent: true })}
                 className="font-mono-tabular"
               />
             </div>
@@ -727,7 +784,14 @@ function AiSettingsSection() {
                 min={10}
                 max={50}
                 value={batchSize}
-                onChange={(e) => setBatchSize(e.target.value)}
+                onChange={(e) => {
+                  setBatchSize(e.target.value);
+                  if (saveStatus === 'error') {
+                    setSaveStatus('idle');
+                    setSaveError(null);
+                  }
+                }}
+                onBlur={() => void persistAiSettings({ silent: true })}
                 className="font-mono-tabular"
               />
             </div>
@@ -748,7 +812,18 @@ function AiSettingsSection() {
           </div>
         </div>
 
-        <div className="flex justify-end pt-4 border-t border-[var(--hairline)]">
+        <div className="flex items-center justify-between gap-2 pt-4 border-t border-[var(--hairline)]">
+          <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+            {saveStatus === 'saving' ? (
+              'Saving…'
+            ) : saveStatus === 'saved' ? (
+              <span className="text-[var(--status-olive)]">Saved</span>
+            ) : saveStatus === 'error' ? (
+              <span className="text-[var(--status-brick)]">{saveError || 'Invalid value'}</span>
+            ) : (
+              'Auto-saves on blur'
+            )}
+          </span>
           <Button type="submit" variant="primary" disabled={saving}>
             {saving ? 'Saving...' : 'Save Configuration'}
           </Button>

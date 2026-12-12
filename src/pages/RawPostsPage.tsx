@@ -929,7 +929,7 @@ export function RawPostsPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => setActiveSection(sec)}
-                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                className={`relative flex items-center gap-1.5 py-2.5 max-md:min-h-[44px] text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
                   isActive
                     ? 'font-semibold text-[var(--accent)]'
                     : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
@@ -1349,17 +1349,39 @@ export function RawPostsPage() {
         error={postsQuery.isError ? (postsQuery.error as Error).message : null}
         onRetry={() => void postsQuery.refetch()}
         emptyMessage="No raw posts match the current section and filters."
+        emptyActionLabel={
+          searchInput.trim() || activeFiltersCount > 0 ? 'Reset search & filters' : undefined
+        }
+        onEmptyAction={
+          searchInput.trim() || activeFiltersCount > 0
+            ? () => {
+                setSearchInput('');
+                setDebouncedSearch('');
+                setStatusFilter('');
+                setAreaFilter('');
+                setKeywordFilter('');
+                setAccountFilter('');
+                setDateFrom('');
+                setDateTo('');
+                resetPage();
+              }
+            : undefined
+        }
         renderMobileRow={(post, isSelected, onToggleSelect) => (
           <div className="flex items-start gap-2.5">
             {onToggleSelect && (
-              <input
-                type="checkbox"
-                checked={isSelected}
-                onChange={() => {}}
+              <div
                 onClick={onToggleSelect}
-                aria-label={`Select post ${post.id}`}
-                className="mt-1 h-4 w-4 accent-[var(--accent)] shrink-0"
-              />
+                className="-m-2 flex h-11 w-11 shrink-0 items-center justify-center cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => {}}
+                  aria-label={`Select post ${post.id}`}
+                  className="h-4 w-4 accent-[var(--accent)] pointer-events-none"
+                />
+              </div>
             )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">

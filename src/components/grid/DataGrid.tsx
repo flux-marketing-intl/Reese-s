@@ -37,6 +37,8 @@ export interface DataGridProps<T extends { id: number | string }> {
   error?: string | null;
   onRetry?: () => void;
   emptyMessage?: string;
+  emptyActionLabel?: string;
+  onEmptyAction?: () => void;
   enableSelection?: boolean;
   onFocusSearch?: () => void;
 }
@@ -63,6 +65,8 @@ export function DataGrid<T extends { id: number | string }>({
   error = null,
   onRetry,
   emptyMessage = 'No records found.',
+  emptyActionLabel,
+  onEmptyAction,
   enableSelection = false,
   onFocusSearch,
 }: DataGridProps<T>) {
@@ -183,6 +187,10 @@ export function DataGrid<T extends { id: number | string }>({
     estimateSize: () => rowHeight,
     overscan: 14,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
 
   // Keyboard navigation on desktop
   useEffect(() => {
@@ -416,11 +424,20 @@ export function DataGrid<T extends { id: number | string }>({
               {!loading && !error && rows.length === 0 && (
                 <tr>
                   <td colSpan={visibleCols.length} className="px-6 py-14 text-center">
-                    <div className="inline-flex flex-col items-center gap-2 text-[var(--muted)]">
+                    <div className="inline-flex flex-col items-center gap-2.5 text-[var(--muted)]">
                       <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--surface-subtle)] text-[var(--muted)]">
                         <Inbox size={18} strokeWidth={1.75} />
                       </span>
                       <span className="text-[13px]">{emptyMessage}</span>
+                      {onEmptyAction && emptyActionLabel && (
+                        <button
+                          type="button"
+                          onClick={onEmptyAction}
+                          className="mt-1 inline-flex h-8 items-center rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[12.5px] font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui cursor-pointer"
+                        >
+                          {emptyActionLabel}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -545,8 +562,17 @@ export function DataGrid<T extends { id: number | string }>({
           )}
 
           {!loading && !error && data.length === 0 && (
-            <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
-              {emptyMessage}
+            <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)] space-y-3">
+              <div>{emptyMessage}</div>
+              {onEmptyAction && emptyActionLabel && (
+                <button
+                  type="button"
+                  onClick={onEmptyAction}
+                  className="inline-flex min-h-[44px] items-center rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-4 text-[13px] font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                >
+                  {emptyActionLabel}
+                </button>
+              )}
             </div>
           )}
 

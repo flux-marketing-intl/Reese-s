@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { BrowserProfile, LaunchHistoryEntry } from '../../types/database';
 import { Button, Input } from '../ui/Primitives';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 const GROUP_LAUNCH_ATTEMPTS = 3;
 const DRAFT_GROUPS_KEY = 'reeses.ix_draft_groups';
@@ -76,6 +77,10 @@ export function GroupsManager({
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<{
+    name: string;
+    members: BrowserProfile[];
+  } | null>(null);
 
   const launchBusy = launchingGroup !== null || launchingProfileId !== null;
   const actorName = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
@@ -193,14 +198,9 @@ export function GroupsManager({
     onChanged();
   };
 
-  const deleteGroup = async (groupName: string, members: BrowserProfile[]) => {
-    if (
-      !window.confirm(
-        `Delete group "${groupName}"? Its ${members.length} profile${members.length === 1 ? '' : 's'} will be unassigned (not deleted).`,
-      )
-    ) {
-      return;
-    }
+  const confirmDeleteGroup = async () => {
+    if (!deleteGroupTarget) return;
+    const { name: groupName, members } = deleteGroupTarget;
     if (members.length > 0) {
       setBusy(true);
       const { error } = await supabase
@@ -210,6 +210,7 @@ export function GroupsManager({
       setBusy(false);
       if (error) return toast(error.message, 'error');
     }
+    setDeleteGroupTarget(null);
     persistDrafts(draftGroups.filter((g) => g !== groupName));
     toast(`Group "${groupName}" deleted`);
     onChanged();
@@ -338,7 +339,7 @@ export function GroupsManager({
                         type="button"
                         title="Delete group"
                         aria-label={`Delete ${name}`}
-                        onClick={() => void deleteGroup(name, members)}
+                        onClick={() => setDeleteGroupTarget({ name, members })}
                         className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer"
                       >
                         <Trash2 size={13} strokeWidth={1.5} />
@@ -447,6 +448,29 @@ export function GroupsManager({
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteGroupTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteGroupTarget(null);
+        }}
+        title="Delete Group"
+        description={
+          deleteGroupTarget ? (
+            <>
+              Delete group <strong className="text-[var(--text)]">{deleteGroupTarget.name}</strong>?
+              Its {deleteGroupTarget.members.length}{' '}
+              {deleteGroupTarget.members.length === 1 ? 'profile' : 'profiles'} will be unassigned
+              (not deleted).
+            </>
+          ) : null
+        }
+        confirmLabel="Delete group"
+        confirmingLabel="Deleting..."
+        variant="danger"
+        busy={busy}
+        onConfirm={() => void confirmDeleteGroup()}
+      />
     </div>
   );
 }

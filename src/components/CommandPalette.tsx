@@ -139,7 +139,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         <Dialog.Overlay className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-[2px]" />
         <Dialog.Content
           aria-label="Command palette"
-          className="fixed left-1/2 top-[13%] z-50 w-[min(600px,calc(100vw-24px))] -translate-x-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] overflow-hidden"
+          className="fixed left-1/2 top-[8dvh] sm:top-[13%] z-50 w-[min(600px,calc(100vw-24px))] -translate-x-1/2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] overflow-hidden"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <div className="flex items-center gap-3 border-b border-[var(--hairline)] px-4 h-12">
@@ -151,12 +151,12 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               placeholder="Jump to page, search posts, leads, technicians, or run action..."
               className="h-full w-full bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
             />
-            <kbd className="rounded border border-[var(--hairline)] bg-[var(--bg)] px-1.5 py-0.5 font-mono-tabular text-[10.5px] text-[var(--muted)] shrink-0">
+            <kbd className="hidden sm:inline-flex rounded border border-[var(--hairline)] bg-[var(--bg)] px-1.5 py-0.5 font-mono-tabular text-[10.5px] text-[var(--muted)] shrink-0">
               ESC
             </kbd>
           </div>
 
-          <div className="max-h-[420px] overflow-y-auto p-2 space-y-2">
+          <div className="max-h-[min(420px,68dvh)] overflow-y-auto p-2 space-y-2">
             {searching && (
               <div className="px-3 py-2 text-[12.5px] text-[var(--muted)]">Searching workspace...</div>
             )}

@@ -30,9 +30,9 @@ export function TopBar({ onOpenCommandPalette, onOpenMobileMenu }: TopBarProps) 
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Open navigation menu"
-          className="inline-flex md:hidden h-10 w-10 -ml-2 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
+          className="inline-flex md:hidden h-11 w-11 -ml-2 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
         >
-          <Menu size={18} strokeWidth={1.75} />
+          <Menu size={19} strokeWidth={1.75} />
         </button>
 
         <LogoMark size={22} className="md:hidden text-[var(--text)]" />
@@ -54,10 +54,10 @@ export function TopBar({ onOpenCommandPalette, onOpenMobileMenu }: TopBarProps) 
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Open command palette"
-          className="inline-flex h-9 max-md:h-10 max-md:w-10 max-md:px-0 max-md:justify-center items-center gap-3 rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-3 text-[12.5px] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)] transition-ui cursor-pointer whitespace-nowrap"
+          className="inline-flex h-9 max-md:h-11 max-md:w-11 max-md:px-0 max-md:justify-center items-center gap-3 rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-3 text-[12.5px] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)] transition-ui cursor-pointer whitespace-nowrap"
         >
           <span className="inline-flex items-center gap-2">
-            <Search size={14} strokeWidth={1.75} />
+            <Search size={15} strokeWidth={1.75} />
             <span className="hidden md:inline">Quick search...</span>
           </span>
           <kbd className="hidden md:inline-flex items-center rounded border border-[var(--hairline)] bg-[var(--surface)] px-1.5 py-0.5 font-mono-tabular text-[10.5px] text-[var(--muted)]">
@@ -70,12 +70,12 @@ export function TopBar({ onOpenCommandPalette, onOpenMobileMenu }: TopBarProps) 
           onClick={toggleTheme}
           aria-label={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
           title={theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'}
-          className="inline-flex h-9 w-9 max-md:h-10 max-md:w-10 items-center justify-center rounded-lg border border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
+          className="inline-flex h-9 w-9 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg border border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
         >
           {theme === 'light' ? (
-            <Moon size={15} strokeWidth={1.75} />
+            <Moon size={16} strokeWidth={1.75} />
           ) : (
-            <Sun size={15} strokeWidth={1.75} />
+            <Sun size={16} strokeWidth={1.75} />
           )}
         </button>
       </div>

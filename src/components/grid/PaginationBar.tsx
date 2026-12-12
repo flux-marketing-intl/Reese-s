@@ -44,8 +44,9 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           aria-label="Previous page"
+          className="max-md:min-h-[44px] max-md:min-w-[44px]"
         >
-          <ChevronLeft size={14} strokeWidth={1.75} />
+          <ChevronLeft size={15} strokeWidth={1.75} />
           <span className="hidden sm:inline">Prev</span>
         </Button>
 
@@ -96,12 +97,13 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
           disabled={page >= totalPages}
           onClick={() => onPageChange(page + 1)}
           aria-label="Next page"
+          className="max-md:min-h-[44px] max-md:min-w-[44px]"
         >
           <span className="hidden sm:inline">Next</span>
-          <ChevronRight size={14} strokeWidth={1.75} />
+          <ChevronRight size={15} strokeWidth={1.75} />
         </Button>
 
-        <form onSubmit={handleJump} className="flex items-center gap-1 ml-1">
+        <form onSubmit={handleJump} className="hidden sm:flex items-center gap-1 ml-1">
           <label htmlFor="goto-page-input" className="sr-only">
             Go to page
           </label>
@@ -113,7 +115,7 @@ export function PaginationBar({ page, pageSize, totalCount, onPageChange }: Pagi
             value={jumpInput}
             onChange={(e) => setJumpInput(e.target.value)}
             placeholder="Go to"
-            className="h-8 max-md:h-10 w-18 rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 font-mono-tabular text-[12px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
+            className="h-8 w-18 rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 font-mono-tabular text-[12px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
           />
         </form>
       </div>

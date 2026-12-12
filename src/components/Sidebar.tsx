@@ -72,7 +72,9 @@ export function Sidebar({
         onClick={onClick}
         className={({ isActive }) =>
           `group flex items-center ${
-            isCollapsed ? 'justify-center px-0 h-10 w-10 mx-auto' : 'gap-2.5 px-3 h-9 w-full'
+            isCollapsed
+              ? 'justify-center px-0 h-10 w-10 mx-auto'
+              : 'gap-2.5 px-3 h-9 max-md:min-h-[44px] w-full'
           } rounded-lg text-[13px] font-medium no-underline transition-ui whitespace-nowrap ${
             isActive
               ? 'bg-[var(--surface-selected)] text-[var(--accent)] font-semibold'
@@ -293,7 +295,7 @@ export function Sidebar({
                   <button
                     type="button"
                     aria-label="Close navigation"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
+                    className="inline-flex h-11 w-11 -mr-1 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer"
                   >
                     <X size={18} strokeWidth={1.75} />
                   </button>
@@ -345,7 +347,7 @@ export function Sidebar({
                   onMobileOpenChange(false);
                   void signOut().then(() => navigate('/login'));
                 }}
-                className="flex w-full min-h-[40px] items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                className="flex w-full min-h-[44px] items-center gap-2 rounded-lg px-3 text-[13px] font-medium text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer"
               >
                 <LogOut size={15} strokeWidth={1.75} />
                 <span>Sign out</span>

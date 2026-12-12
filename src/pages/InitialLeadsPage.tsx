@@ -25,6 +25,7 @@ import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { StatusDot } from '../components/ui/StatusDot';
 import { NewLeadDialog } from '../components/leads/NewLeadDialog';
 import { QuickChatButton } from '../components/chat/QuickChatButton';
@@ -78,6 +79,12 @@ export function InitialLeadsPage() {
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
   const [savingDrawer, setSavingDrawer] = useState(false);
+  const [drawerSaveStatus, setDrawerSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    'idle',
+  );
+  const drawerSavedTimerRef = useRef<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<InitialLead | null>(null);
+  const [deletingLead, setDeletingLead] = useState(false);
 
   // Inline first_message popover state
   const [inlineMsgLeadId, setInlineMsgLeadId] = useState<number | null>(null);
@@ -126,8 +133,15 @@ export function InitialLeadsPage() {
       setEditFirstMsg(drawerLead.first_message || '');
       setEditArea(drawerLead.area || '');
       setEditService(drawerLead.service || '');
+      setDrawerSaveStatus('idle');
     }
-  }, [drawerLead]);
+  }, [drawerLead?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (drawerSavedTimerRef.current) window.clearTimeout(drawerSavedTimerRef.current);
+    };
+  }, []);
 
   const countsQuery = useQuery<Record<StatusFilter, number>>({
     queryKey: ['initial_leads_status_counts'],
@@ -484,60 +498,108 @@ export function InitialLeadsPage() {
     [drawerLead, queryClient, toast],
   );
 
-  const handleSaveDrawerFields = async () => {
-    if (!drawerLead) return;
-    if (!editPhone.trim()) {
-      toast('Primary phone number is required', 'error');
-      return;
-    }
-    const cleanExtra = editExtraPhones.map((p) => p.trim()).filter(Boolean);
-    const phoneChanged = editPhone.trim() !== (drawerLead.phone_number || '');
-    setSavingDrawer(true);
-    const { error } = await supabase
-      .from('initial_leads')
-      .update({
-        phone_number: editPhone.trim(),
+  const handleSaveDrawerFields = useCallback(
+    async (opts?: { silent?: boolean; overrideExtraPhones?: string[] }) => {
+      if (!drawerLead) return;
+      const silent = Boolean(opts?.silent);
+      const nextPhone = editPhone.trim();
+      const rawExtras = opts?.overrideExtraPhones ?? editExtraPhones;
+      const cleanExtra = rawExtras.map((p) => p.trim()).filter(Boolean);
+      const nextArea = editArea.trim();
+      const nextService = editService.trim();
+      const nextJobContext = editJobContext.trim();
+      const nextFirstMsg = editFirstMsg.trim();
+
+      const prevExtras = (drawerLead.extra_phones ?? []).map((p) => p.trim()).filter(Boolean);
+      const isDirty =
+        nextPhone !== (drawerLead.phone_number || '').trim() ||
+        JSON.stringify(cleanExtra) !== JSON.stringify(prevExtras) ||
+        nextArea !== (drawerLead.area || '').trim() ||
+        nextService !== (drawerLead.service || '').trim() ||
+        nextJobContext !== (drawerLead.job_context || '').trim() ||
+        nextFirstMsg !== (drawerLead.first_message || '').trim();
+
+      if (!isDirty) return;
+
+      if (!nextPhone) {
+        setDrawerSaveStatus('error');
+        if (!silent) toast('Primary phone number is required', 'error');
+        return;
+      }
+
+      const phoneChanged = nextPhone !== (drawerLead.phone_number || '').trim();
+      setSavingDrawer(true);
+      setDrawerSaveStatus('saving');
+      const { error } = await supabase
+        .from('initial_leads')
+        .update({
+          phone_number: nextPhone,
+          extra_phones: cleanExtra,
+          ...(phoneChanged
+            ? { phone_active: null, phone_confidence: '', phone_checked_at: null }
+            : {}),
+          area: nextArea,
+          service: nextService,
+          job_context: nextJobContext,
+          first_message: nextFirstMsg,
+        })
+        .eq('id', drawerLead.id);
+      setSavingDrawer(false);
+
+      if (error) {
+        setDrawerSaveStatus('error');
+        toast(error.message, 'error');
+        return;
+      }
+
+      const updatedLead: InitialLead = {
+        ...drawerLead,
+        phone_number: nextPhone,
         extra_phones: cleanExtra,
         ...(phoneChanged
           ? { phone_active: null, phone_confidence: '', phone_checked_at: null }
           : {}),
-        area: editArea.trim(),
-        service: editService.trim(),
-        job_context: editJobContext.trim(),
-        first_message: editFirstMsg.trim(),
-      })
-      .eq('id', drawerLead.id);
-    setSavingDrawer(false);
+        area: nextArea,
+        service: nextService,
+        job_context: nextJobContext,
+        first_message: nextFirstMsg,
+      };
+      setDrawerLead(updatedLead);
+      if (opts?.overrideExtraPhones) {
+        setEditExtraPhones(cleanExtra);
+      }
+      setDrawerSaveStatus('saved');
+      if (drawerSavedTimerRef.current) window.clearTimeout(drawerSavedTimerRef.current);
+      drawerSavedTimerRef.current = window.setTimeout(() => {
+        setDrawerSaveStatus((cur) => (cur === 'saved' ? 'idle' : cur));
+      }, 2200);
+      if (!silent) toast('Lead updated');
+      void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+    },
+    [
+      drawerLead,
+      editArea,
+      editExtraPhones,
+      editFirstMsg,
+      editJobContext,
+      editPhone,
+      editService,
+      queryClient,
+      toast,
+    ],
+  );
 
+  const handleConfirmDeleteLead = async () => {
+    if (!deleteTarget) return;
+    setDeletingLead(true);
+    const { error } = await supabase.from('initial_leads').delete().eq('id', deleteTarget.id);
+    setDeletingLead(false);
     if (error) {
       toast(error.message, 'error');
       return;
     }
-
-    setDrawerLead({
-      ...drawerLead,
-      phone_number: editPhone.trim(),
-      extra_phones: cleanExtra,
-      ...(phoneChanged
-        ? { phone_active: null, phone_confidence: '', phone_checked_at: null }
-        : {}),
-      area: editArea.trim(),
-      service: editService.trim(),
-      job_context: editJobContext.trim(),
-      first_message: editFirstMsg.trim(),
-    });
-    setEditExtraPhones(cleanExtra);
-    toast('Lead updated');
-    void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
-  };
-
-  const handleDeleteLead = async (lead: InitialLead) => {
-    const { error } = await supabase.from('initial_leads').delete().eq('id', lead.id);
-    if (error) {
-      toast(error.message, 'error');
-      return;
-    }
-    setDrawerLead(null);
+    if (drawerLead?.id === deleteTarget.id) setDrawerLead(null);
+    setDeleteTarget(null);
     toast('Lead deleted');
     void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
     void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
@@ -831,7 +893,7 @@ export function InitialLeadsPage() {
                   setStatusFilter(tab);
                   setPage(1);
                 }}
-                className={`relative flex items-center gap-1.5 py-2.5 text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                className={`relative flex items-center gap-1.5 py-2.5 max-md:min-h-[44px] text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
                   isActive
                     ? 'font-semibold text-[var(--accent)]'
                     : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
@@ -923,6 +985,19 @@ export function InitialLeadsPage() {
         error={leadsQuery.isError ? (leadsQuery.error as Error).message : null}
         onRetry={() => void leadsQuery.refetch()}
         emptyMessage="No initial leads match the current status and search."
+        emptyActionLabel={
+          statusFilter !== 'All' || searchInput.trim() ? 'Reset search & filters' : undefined
+        }
+        onEmptyAction={
+          statusFilter !== 'All' || searchInput.trim()
+            ? () => {
+                setStatusFilter('All');
+                setSearchInput('');
+                setDebouncedSearch('');
+                setPage(1);
+              }
+            : undefined
+        }
         renderMobileRow={(lead) => (
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -931,30 +1006,37 @@ export function InitialLeadsPage() {
               </span>
               <StatusDot status={lead.lead_status} />
             </div>
-            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
-              <span className="font-mono-tabular shrink-0">
-                {lead.phone_number}
-                {(lead.extra_phones?.length ?? 0) > 0 ? ` +${lead.extra_phones.length}` : ''}
-              </span>
-              {lead.phone_active !== null && lead.phone_active !== undefined && (
-                <span className="inline-flex items-center gap-1 shrink-0">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-[5px] w-[5px] rounded-full"
-                    style={{
-                      backgroundColor: lead.phone_active
-                        ? 'var(--status-olive)'
-                        : 'var(--status-brick)',
-                    }}
-                  />
-                  <span>
-                    {lead.phone_active ? 'Active' : 'Inactive'}
-                    {lead.phone_confidence ? ` (${lead.phone_confidence})` : ''}
-                  </span>
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] text-[var(--muted)] min-w-0 truncate">
+                <span className="font-mono-tabular shrink-0">
+                  {lead.phone_number}
+                  {(lead.extra_phones?.length ?? 0) > 0 ? ` +${lead.extra_phones.length}` : ''}
                 </span>
+                {lead.phone_active !== null && lead.phone_active !== undefined && (
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-[5px] w-[5px] rounded-full"
+                      style={{
+                        backgroundColor: lead.phone_active
+                          ? 'var(--status-olive)'
+                          : 'var(--status-brick)',
+                      }}
+                    />
+                    <span>
+                      {lead.phone_active ? 'Active' : 'Inactive'}
+                      {lead.phone_confidence ? ` (${lead.phone_confidence})` : ''}
+                    </span>
+                  </span>
+                )}
+                {lead.area && <span className="truncate">· {lead.area}</span>}
+                {lead.service && <span className="truncate">· {lead.service}</span>}
+              </div>
+              {lead.phone_number && (
+                <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
+                  <QuickChatButton phone={lead.phone_number} name={lead.cust_name} />
+                </div>
               )}
-              {lead.area && <span className="truncate">· {lead.area}</span>}
-              {lead.service && <span className="truncate">· {lead.service}</span>}
             </div>
           </div>
         )}
@@ -971,6 +1053,7 @@ export function InitialLeadsPage() {
       <DetailDrawer
         open={Boolean(drawerLead)}
         onClose={() => {
+          void handleSaveDrawerFields({ silent: true });
           setDrawerLead(null);
           if (searchParams.has('openId')) {
             const next = new URLSearchParams(searchParams);
@@ -988,7 +1071,7 @@ export function InitialLeadsPage() {
             <Button
               size="sm"
               variant="danger"
-              onClick={() => void handleDeleteLead(drawerLead)}
+              onClick={() => setDeleteTarget(drawerLead)}
               aria-label="Delete lead"
             >
               <Trash2 size={13} strokeWidth={1.5} />
@@ -1103,7 +1186,11 @@ export function InitialLeadsPage() {
                   type="tel"
                   inputMode="tel"
                   value={editPhone}
-                  onChange={(e) => setEditPhone(formatUsPhoneInput(e.target.value))}
+                  onChange={(e) => {
+                    setEditPhone(formatUsPhoneInput(e.target.value));
+                    if (drawerSaveStatus === 'error') setDrawerSaveStatus('idle');
+                  }}
+                  onBlur={() => void handleSaveDrawerFields({ silent: true })}
                   placeholder="(512) 555-0142"
                   className="font-mono-tabular"
                 />
@@ -1121,6 +1208,7 @@ export function InitialLeadsPage() {
                               prev.map((item, i) => (i === idx ? formatted : item)),
                             );
                           }}
+                          onBlur={() => void handleSaveDrawerFields({ silent: true })}
                           placeholder="(512) 555-0199"
                           aria-label={`Extra phone number ${idx + 1}`}
                           className="font-mono-tabular"
@@ -1138,9 +1226,14 @@ export function InitialLeadsPage() {
                         <button
                           type="button"
                           aria-label={`Remove extra phone ${idx + 1}`}
-                          onClick={() =>
-                            setEditExtraPhones((prev) => prev.filter((_, i) => i !== idx))
-                          }
+                          onClick={() => {
+                            const nextExtras = editExtraPhones.filter((_, i) => i !== idx);
+                            setEditExtraPhones(nextExtras);
+                            void handleSaveDrawerFields({
+                              silent: true,
+                              overrideExtraPhones: nextExtras,
+                            });
+                          }}
                           className="inline-flex h-9 w-9 max-md:h-10 max-md:w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline)] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
                         >
                           <X size={13} strokeWidth={1.75} />
@@ -1154,11 +1247,19 @@ export function InitialLeadsPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Area</label>
-                  <Input value={editArea} onChange={(e) => setEditArea(e.target.value)} />
+                  <Input
+                    value={editArea}
+                    onChange={(e) => setEditArea(e.target.value)}
+                    onBlur={() => void handleSaveDrawerFields({ silent: true })}
+                  />
                 </div>
                 <div>
                   <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Service</label>
-                  <Input value={editService} onChange={(e) => setEditService(e.target.value)} />
+                  <Input
+                    value={editService}
+                    onChange={(e) => setEditService(e.target.value)}
+                    onBlur={() => void handleSaveDrawerFields({ silent: true })}
+                  />
                 </div>
               </div>
 
@@ -1187,6 +1288,7 @@ export function InitialLeadsPage() {
                   rows={3}
                   value={editJobContext}
                   onChange={(e) => setEditJobContext(e.target.value)}
+                  onBlur={() => void handleSaveDrawerFields({ silent: true })}
                   placeholder="Notes on scope, timing, or customer details..."
                 />
               </div>
@@ -1207,10 +1309,22 @@ export function InitialLeadsPage() {
                   rows={4}
                   value={editFirstMsg}
                   onChange={(e) => setEditFirstMsg(e.target.value)}
+                  onBlur={() => void handleSaveDrawerFields({ silent: true })}
                 />
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono-tabular text-[11.5px] text-[var(--muted)]">
+                  {drawerSaveStatus === 'saving' ? (
+                    'Saving…'
+                  ) : drawerSaveStatus === 'saved' ? (
+                    <span className="text-[var(--status-olive)]">Saved</span>
+                  ) : drawerSaveStatus === 'error' ? (
+                    <span className="text-[var(--status-brick)]">Primary phone required</span>
+                  ) : (
+                    'Auto-saves on blur'
+                  )}
+                </span>
                 <Button
                   size="sm"
                   variant="primary"
@@ -1271,6 +1385,27 @@ export function InitialLeadsPage() {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title="Delete Lead"
+        description={
+          deleteTarget ? (
+            <>
+              Permanently delete <strong className="text-[var(--text)]">{deleteTarget.cust_name}</strong>{' '}
+              ({deleteTarget.phone_number})? This action cannot be undone.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete"
+        confirmingLabel="Deleting..."
+        variant="danger"
+        busy={deletingLead}
+        onConfirm={() => void handleConfirmDeleteLead()}
       />
     </div>
   );

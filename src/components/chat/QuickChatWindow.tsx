@@ -1,5 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, Minus, Paperclip, Send, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ChevronUp,
+  Copy,
+  Loader2,
+  Minus,
+  Paperclip,
+  RotateCcw,
+  Send,
+  X,
+} from 'lucide-react';
 import {
   useCancelQueuedMessage,
   useChatBridgeStatus,
@@ -63,11 +74,15 @@ function ProtocolLabel({ protocol }: { protocol: ChatProtocol }) {
 function OutboxBubble({
   item,
   onCancel,
+  onRetry,
   cancelling,
+  retrying,
 }: {
   item: ChatOutboxItem;
   onCancel: (item: ChatOutboxItem) => void;
+  onRetry: (item: ChatOutboxItem) => void;
   cancelling: boolean;
+  retrying: boolean;
 }) {
   const failed = item.status === 'rejected';
   const unclear = item.status === 'ambiguous';
@@ -77,12 +92,12 @@ function OutboxBubble({
         className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm px-3 py-2 text-[13px] leading-snug ${
           failed || unclear
             ? 'border border-[var(--status-brick)]/60 bg-[var(--surface)] text-[var(--text)]'
-            : 'bg-[var(--accent)]/80 text-[var(--accent-text)]'
+            : 'bg-[var(--accent)]/85 text-[var(--accent-text)]'
         }`}
       >
         {item.body}
       </div>
-      <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+      <div className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
         {item.status === 'queued' && (
           <>
             <span>Queued</span>
@@ -103,9 +118,20 @@ function OutboxBubble({
         )}
         {item.status === 'accepted' && <span>Sent to phone</span>}
         {failed && (
-          <span className="text-[var(--status-brick)]">
-            Not sent{item.detail ? `: ${item.detail}` : ''}
-          </span>
+          <>
+            <span className="text-[var(--status-brick)]">
+              Not sent{item.detail ? `: ${item.detail}` : ''}
+            </span>
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={() => onRetry(item)}
+              className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
+            >
+              <RotateCcw size={10} strokeWidth={2} />
+              <span>Retry</span>
+            </button>
+          </>
         )}
         {unclear && (
           <span className="inline-flex items-center gap-1 text-[var(--status-ochre)]">
@@ -161,32 +187,71 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   const [minimized, setMinimized] = useState(false);
   const [draft, setDraft] = useState('');
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ dx: number; dy: number } | null>(null);
+  const dragRef = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const markedRef = useRef<string | null>(null);
+  const isNearBottomRef = useRef(true);
+  const initialScrolledRef = useRef(false);
 
   const conv = conversation.data;
+  const unread = isChatUnread(conv);
   const messageList = useMemo(() => messages.data ?? [], [messages.data]);
   const pending = useMemo(() => {
     const seen = new Set(messageList.map((m) => m.outbox_id).filter(Boolean));
     return (outbox.data ?? []).filter((o) => !seen.has(o.id));
   }, [messageList, outbox.data]);
 
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
+  }, []);
+
   useEffect(() => {
-    if (!conv || minimized || document.hidden || !isChatUnread(conv)) return;
+    if (!conv || minimized || document.hidden || !unread) return;
     const key = `${conv.id}:${conv.last_incoming_at}`;
     if (markedRef.current === key) return;
     markedRef.current = key;
     markRead.mutate(conv.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conv?.id, conv?.last_incoming_at, conv?.last_read_at, conv?.last_direction, minimized]);
+  }, [conv?.id, conv?.last_incoming_at, conv?.last_read_at, conv?.last_direction, minimized, unread]);
 
+  // Smart auto-scroll: only jump to bottom if user is already near bottom (or on initial open)
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (el && !minimized) el.scrollTop = el.scrollHeight;
+    if (!el || minimized) return;
+    if (!initialScrolledRef.current || isNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      initialScrolledRef.current = true;
+      setShowJumpToLatest(false);
+    } else {
+      setShowJumpToLatest(true);
+    }
   }, [messageList.length, pending.length, minimized]);
+
+  // Keep dragged desktop chat window clamped within viewport when window resizes
+  useEffect(() => {
+    if (narrow || !pos) return;
+    const onResize = () => {
+      const el = rootRef.current;
+      if (!el) return;
+      setPos((prev) =>
+        prev
+          ? {
+              x: clamp(prev.x, 0, Math.max(0, window.innerWidth - el.offsetWidth)),
+              y: clamp(prev.y, 56, Math.max(56, window.innerHeight - el.offsetHeight)),
+            }
+          : null,
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [narrow, pos]);
 
   const online = bridgeIsOnline(bridge.data);
   const trimmed = draft.trim();
@@ -195,34 +260,74 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   const submit = () => {
     if (!canSend) return;
     const body = trimmed;
+    isNearBottomRef.current = true;
     send.mutate(body, {
-      onSuccess: () => setDraft(''),
+      onSuccess: () => {
+        setDraft('');
+        scrollToBottom('smooth');
+      },
       onError: (err) => toast(err instanceof Error ? err.message : 'Could not queue the message', 'error'),
     });
+  };
+
+  const handleRetryOutbox = (item: ChatOutboxItem) => {
+    isNearBottomRef.current = true;
+    send.mutate(item.body, {
+      onSuccess: () => {
+        toast('Message re-queued');
+        scrollToBottom('smooth');
+      },
+      onError: (err) => toast(err instanceof Error ? err.message : 'Retry failed', 'error'),
+    });
+  };
+
+  const handleCopyPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(formatUsPhoneDisplay(chat.phone));
+      toast('Phone number copied');
+    } catch {
+      toast('Copy failed', 'error');
+    }
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (narrow || (e.target as HTMLElement).closest('button')) return;
     const rect = rootRef.current?.getBoundingClientRect();
     if (!rect) return;
-    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     const el = rootRef.current;
     if (!drag || !el) return;
+    drag.moved = true;
     setPos({
       x: clamp(e.clientX - drag.dx, 0, Math.max(0, window.innerWidth - el.offsetWidth)),
       y: clamp(e.clientY - drag.dy, 56, Math.max(56, window.innerHeight - el.offsetHeight)),
     });
   };
   const onPointerUp = () => {
+    const wasDrag = dragRef.current?.moved;
     dragRef.current = null;
+    if (!wasDrag && minimized) {
+      setMinimized(false);
+    }
+  };
+
+  const handleListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom < 72;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setShowJumpToLatest(false);
+    }
   };
 
   const style: React.CSSProperties = narrow
-    ? { left: 8, right: 8, bottom: 8 }
+    ? { left: 8, right: 8, bottom: 'max(8px, env(safe-area-inset-bottom))' }
     : pos
       ? { left: pos.x, top: pos.y, width: CHAT_WINDOW_WIDTH }
       : { right: 16 + index * (CHAT_WINDOW_WIDTH + 12), bottom: 16, width: CHAT_WINDOW_WIDTH };
@@ -230,145 +335,226 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   let lastDay = '';
 
   return (
-    <div
-      ref={rootRef}
-      role="dialog"
-      aria-label={`Chat with ${chat.name}`}
-      style={{ ...style, boxShadow: 'var(--shadow-float)' }}
-      className={`pointer-events-auto fixed z-[45] flex flex-col overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
-        minimized ? '' : narrow ? 'h-[70vh]' : 'h-[480px] max-h-[calc(100vh-76px)]'
-      }`}
-    >
+    <>
+      {narrow && !minimized && (
+        <div
+          aria-hidden="true"
+          onClick={() => setMinimized(true)}
+          className="fixed inset-0 z-[44] bg-slate-950/30 backdrop-blur-[1px]"
+        />
+      )}
+
       <div
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 ${
-          narrow ? '' : 'cursor-move touch-none select-none'
+        ref={rootRef}
+        role="region"
+        aria-label={`Chat with ${chat.name}`}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+        style={{ ...style, boxShadow: 'var(--shadow-float)' }}
+        className={`pointer-events-auto fixed z-[45] flex flex-col overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
+          minimized ? '' : narrow ? 'h-[min(76dvh,560px)]' : 'h-[480px] max-h-[calc(100vh-76px)]'
         }`}
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[13.5px] font-semibold text-[var(--text)]">
-              {chat.name || 'Chat'}
-            </span>
-            {conv && <ProtocolLabel protocol={conv.protocol} />}
-          </div>
-          <div className="font-mono-tabular text-[11px] text-[var(--muted)]">
-            {formatUsPhoneDisplay(chat.phone)}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label={minimized ? 'Expand chat' : 'Minimize chat'}
-            onClick={() => setMinimized((v) => !v)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
-          >
-            <Minus size={14} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            aria-label="Close chat"
-            onClick={onClose}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
-          >
-            <X size={14} strokeWidth={1.75} />
-          </button>
-        </div>
-      </div>
-
-      {!minimized && (
-        <>
-          {!online && (
-            <div className="flex shrink-0 items-start gap-2 border-b border-[var(--hairline)] bg-[var(--status-ochre)]/12 px-3.5 py-2 text-[11.5px] text-[var(--text)]">
-              <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--status-ochre)]" />
-              <span>
-                The phone link is offline. New replies may be missing, and your messages will send once it
-                reconnects.
+        <div
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onClick={() => {
+            if (narrow && minimized) setMinimized(false);
+          }}
+          className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hairline)] px-3.5 py-2.5 transition-ui ${
+            minimized && unread
+              ? 'bg-[var(--surface-selected)]'
+              : 'bg-[var(--surface-subtle)]'
+          } ${narrow ? (minimized ? 'cursor-pointer' : '') : 'cursor-move touch-none select-none'}`}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              {minimized && unread && (
+                <span
+                  aria-label="Unread message"
+                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--status-brick)]"
+                />
+              )}
+              <span className="truncate text-[13.5px] font-semibold text-[var(--text)]">
+                {chat.name || 'Chat'}
               </span>
+              {conv && <ProtocolLabel protocol={conv.protocol} />}
             </div>
-          )}
-
-          <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto bg-[var(--bg)]/40 px-3.5 py-3">
-            {(conversation.isLoading || (Boolean(conv) && messages.isLoading)) && (
-              <div className="py-8 text-center text-[12.5px] text-[var(--muted)]">Loading…</div>
-            )}
-            {conversation.isError && (
-              <div className="py-8 text-center text-[12.5px] text-[var(--status-brick)]">
-                Could not load this chat.
-              </div>
-            )}
-            {!conversation.isLoading && messageList.length === 0 && pending.length === 0 && !conversation.isError && (
-              <div className="py-8 text-center text-[12.5px] text-[var(--muted)]">
-                No messages yet. Write the first one below.
-              </div>
-            )}
-            {messageList.map((m) => {
-              const label = dayLabel(m.sent_at);
-              const showDay = label !== lastDay;
-              lastDay = label;
-              return (
-                <div key={m.id} className="space-y-2.5">
-                  {showDay && (
-                    <div className="text-center text-[11px] font-medium text-[var(--muted)] py-1">
-                      {label}
-                    </div>
-                  )}
-                  <MessageBubble message={m} />
-                </div>
-              );
-            })}
-            {pending.map((o) => (
-              <OutboxBubble
-                key={o.id}
-                item={o}
-                cancelling={cancel.isPending}
-                onCancel={(item) =>
-                  cancel.mutate(item, {
-                    onError: (err) =>
-                      toast(err instanceof Error ? err.message : 'Could not cancel', 'error'),
-                  })
-                }
-              />
-            ))}
-          </div>
-
-          <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface)] p-2.5">
-            <div className="flex items-end gap-2">
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-                rows={2}
-                maxLength={MAX_LENGTH}
-                placeholder="Message (Enter to send, Shift+Enter for new line)"
-                aria-label="Message"
-                className="min-h-[42px] max-h-28 w-full resize-none rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
-              />
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                {formatUsPhoneDisplay(chat.phone)}
+              </span>
               <button
                 type="button"
-                aria-label="Send message"
-                disabled={!canSend}
-                onClick={submit}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50 transition-ui cursor-pointer shadow-[var(--shadow-xs)]"
+                aria-label="Copy phone number"
+                title="Copy phone number"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyPhone();
+                }}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui"
               >
-                {send.isPending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} strokeWidth={1.75} />}
+                <Copy size={11} strokeWidth={1.75} />
               </button>
             </div>
-            {draft.length > MAX_LENGTH - 500 && (
-              <div className="mt-1 text-right font-mono-tabular text-[10.5px] text-[var(--muted)]">
-                {draft.length}/{MAX_LENGTH}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-label={minimized ? 'Expand chat' : 'Minimize chat'}
+              title={minimized ? 'Expand chat' : 'Minimize chat'}
+              onClick={(e) => {
+                e.stopPropagation();
+                setMinimized((v) => !v);
+              }}
+              className="inline-flex h-7 w-7 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
+            >
+              {minimized ? (
+                <ChevronUp size={15} strokeWidth={1.75} />
+              ) : (
+                <Minus size={14} strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="Close chat"
+              title="Close chat (Esc)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+              className="inline-flex h-7 w-7 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
+            >
+              <X size={15} strokeWidth={1.75} />
+            </button>
+          </div>
+        </div>
+
+        {!minimized && (
+          <>
+            {!online && (
+              <div className="flex shrink-0 items-start gap-2 border-b border-[var(--hairline)] bg-[var(--status-ochre)]/12 px-3.5 py-2 text-[11.5px] text-[var(--text)]">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--status-ochre)]" />
+                <span>
+                  The phone link is offline. New replies may be missing, and your messages will send once it
+                  reconnects.
+                </span>
               </div>
             )}
-          </div>
-        </>
-      )}
-    </div>
+
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <div
+                ref={listRef}
+                onScroll={handleListScroll}
+                className="flex-1 space-y-2.5 overflow-y-auto bg-[var(--bg)]/40 px-3.5 py-3"
+              >
+                {(conversation.isLoading || (Boolean(conv) && messages.isLoading)) && (
+                  <div className="py-8 text-center text-[12.5px] text-[var(--muted)]">Loading…</div>
+                )}
+                {conversation.isError && (
+                  <div className="py-8 text-center text-[12.5px] text-[var(--status-brick)]">
+                    Could not load this chat.
+                  </div>
+                )}
+                {!conversation.isLoading &&
+                  messageList.length === 0 &&
+                  pending.length === 0 &&
+                  !conversation.isError && (
+                    <div className="py-8 text-center text-[12.5px] text-[var(--muted)]">
+                      No messages yet. Write the first one below.
+                    </div>
+                  )}
+                {messageList.map((m) => {
+                  const label = dayLabel(m.sent_at);
+                  const showDay = label !== lastDay;
+                  lastDay = label;
+                  return (
+                    <div key={m.id} className="space-y-2.5">
+                      {showDay && (
+                        <div className="text-center text-[11px] font-medium text-[var(--muted)] py-1">
+                          {label}
+                        </div>
+                      )}
+                      <MessageBubble message={m} />
+                    </div>
+                  );
+                })}
+                {pending.map((o) => (
+                  <OutboxBubble
+                    key={o.id}
+                    item={o}
+                    cancelling={cancel.isPending}
+                    retrying={send.isPending}
+                    onCancel={(item) =>
+                      cancel.mutate(item, {
+                        onError: (err) =>
+                          toast(err instanceof Error ? err.message : 'Could not cancel', 'error'),
+                      })
+                    }
+                    onRetry={handleRetryOutbox}
+                  />
+                ))}
+              </div>
+
+              {showJumpToLatest && (
+                <button
+                  type="button"
+                  onClick={() => scrollToBottom('smooth')}
+                  className="absolute bottom-2.5 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--surface)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                  style={{ boxShadow: 'var(--shadow-sm)' }}
+                >
+                  <ArrowDown size={12} strokeWidth={2} className="text-[var(--accent)]" />
+                  <span>Jump to latest</span>
+                </button>
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface)] p-2.5">
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                  rows={2}
+                  maxLength={MAX_LENGTH}
+                  placeholder="Message (Enter to send, Shift+Enter for new line)"
+                  aria-label="Message"
+                  className="min-h-[42px] max-h-28 w-full resize-none rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
+                />
+                <button
+                  type="button"
+                  aria-label="Send message"
+                  disabled={!canSend}
+                  onClick={submit}
+                  className="inline-flex h-10 w-10 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50 transition-ui cursor-pointer shadow-[var(--shadow-xs)]"
+                >
+                  {send.isPending ? (
+                    <Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Send size={15} strokeWidth={1.75} />
+                  )}
+                </button>
+              </div>
+              {draft.length > MAX_LENGTH - 500 && (
+                <div className="mt-1 text-right font-mono-tabular text-[10.5px] text-[var(--muted)]">
+                  {draft.length}/{MAX_LENGTH}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </>
   );
 }

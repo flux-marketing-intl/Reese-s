@@ -112,6 +112,7 @@ export function TechniciansPage() {
   const [deleting, setDeleting] = useState(false);
 
   const [savedIndicatorId, setSavedIndicatorId] = useState<number | null>(null);
+  const [savingRemarksId, setSavingRemarksId] = useState<number | null>(null);
   const [drawerRemarks, setDrawerRemarks] = useState('');
 
   const {
@@ -254,6 +255,8 @@ export function TechniciansPage() {
       const nowIso = new Date().toISOString();
       const editorName = profile?.full_name || profile?.email || 'Team Member';
 
+      setSavingRemarksId(tech.id);
+
       queryClient.setQueriesData<{ rows: Technician[]; total: number }>(
         { queryKey: ['technicians_list'] },
         (old) =>
@@ -289,6 +292,8 @@ export function TechniciansPage() {
         .eq('id', tech.id)
         .select('*')
         .single();
+
+      setSavingRemarksId((cur) => (cur === tech.id ? null : cur));
 
       if (error) {
         prevLists.forEach(([key, val]) => queryClient.setQueryData(key, val));
@@ -658,6 +663,20 @@ export function TechniciansPage() {
         error={techsQuery.isError ? (techsQuery.error as Error).message : null}
         onRetry={() => void techsQuery.refetch()}
         emptyMessage="No technicians match the current filters."
+        emptyActionLabel={
+          searchInput.trim() || areaFilter || serviceFilter ? 'Reset search & filters' : undefined
+        }
+        onEmptyAction={
+          searchInput.trim() || areaFilter || serviceFilter
+            ? () => {
+                setSearchInput('');
+                setDebouncedSearch('');
+                setAreaFilter('');
+                setServiceFilter('');
+                setPage(1);
+              }
+            : undefined
+        }
         renderMobileRow={(tech) => (
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -668,12 +687,22 @@ export function TechniciansPage() {
                 {tech.service || '—'}
               </span>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--muted)] truncate">
-              {tech.business_name && <span className="truncate">{tech.business_name}</span>}
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] text-[var(--muted)] min-w-0 truncate">
+                {tech.business_name && <span className="truncate">{tech.business_name}</span>}
+                {tech.phone_number && (
+                  <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
+                )}
+                {tech.area && <span className="truncate">· {tech.area}</span>}
+              </div>
               {tech.phone_number && (
-                <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
+                <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
+                  <QuickChatButton
+                    phone={tech.phone_number}
+                    name={tech.tech_name || tech.business_name}
+                  />
+                </div>
               )}
-              {tech.area && <span className="truncate ml-auto">{tech.area}</span>}
             </div>
           </div>
         )}
@@ -690,6 +719,9 @@ export function TechniciansPage() {
       <DetailDrawer
         open={Boolean(drawerTech)}
         onClose={() => {
+          if (drawerTech && drawerRemarks !== (drawerTech.remarks || '')) {
+            void handleSaveRemarks(drawerTech, drawerRemarks);
+          }
           setDrawerTech(null);
           if (searchParams.has('openId')) {
             const next = new URLSearchParams(searchParams);
@@ -794,9 +826,17 @@ export function TechniciansPage() {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-medium text-[var(--muted)]">Remarks</label>
-                {savedIndicatorId === drawerTech.id && (
+                {savingRemarksId === drawerTech.id ? (
+                  <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                    Saving…
+                  </span>
+                ) : savedIndicatorId === drawerTech.id ? (
                   <span className="font-mono-tabular text-[11px] text-[var(--status-olive)]">
-                    saved
+                    Saved
+                  </span>
+                ) : (
+                  <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                    Auto-saves on blur
                   </span>
                 )}
               </div>

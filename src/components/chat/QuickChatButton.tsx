@@ -45,7 +45,7 @@ export function QuickChatButton({ phone, name, showTime = true, className = '' }
         e.stopPropagation();
         openChat({ phone: e164, name });
       }}
-      className={`relative inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui ${
+      className={`relative inline-flex h-7 max-md:min-h-[40px] max-md:min-w-[40px] max-md:justify-center shrink-0 items-center gap-1 rounded-lg px-1.5 max-md:px-2 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui ${
         unread ? 'bg-[var(--accent-subtle)] text-[var(--accent)]' : ''
       } ${className}`}
     >
@@ -54,7 +54,7 @@ export function QuickChatButton({ phone, name, showTime = true, className = '' }
       {unread && (
         <span
           aria-hidden="true"
-          className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[var(--status-brick)] ring-2 ring-[var(--surface)]"
+          className="absolute right-0.5 top-0.5 md:-right-0.5 md:-top-0.5 h-2 w-2 rounded-full bg-[var(--status-brick)] ring-2 ring-[var(--surface)]"
         />
       )}
     </button>

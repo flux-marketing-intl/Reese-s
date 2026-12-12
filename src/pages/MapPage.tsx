@@ -1,10 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, MapPin } from 'lucide-react';
+import {
+  AlertCircle,
+  Copy,
+  List,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
+import { useToast } from '../contexts/ToastContext';
 import type { BrowserProfile, LaunchHistoryEntry } from '../types/database';
-import type { MapRadiusMode, PlacedAccount } from '../components/map/LeafletMap';
+import type {
+  LatLngBoundsTuple,
+  MapRadiusMode,
+  PlacedAccount,
+} from '../components/map/LeafletMap';
 import { Button } from '../components/ui/Primitives';
 
 type LeafletMapComponent = ComponentType<{
@@ -13,6 +28,12 @@ type LeafletMapComponent = ComponentType<{
   radiusMode: MapRadiusMode;
   tempPin?: { lat: number; lng: number } | null;
   onMapClick?: (lat: number, lng: number) => void;
+  focusBounds?: LatLngBoundsTuple | null;
+  focusTrigger?: number;
+  fitAllBounds?: LatLngBoundsTuple | null;
+  fitAllTrigger?: number;
+  visible?: boolean;
+  onCopyCoords?: (coords: string) => void;
 }>;
 
 const MAP_MODES: Array<{ id: MapRadiusMode; label: string }> = [
@@ -22,6 +43,8 @@ const MAP_MODES: Array<{ id: MapRadiusMode; label: string }> = [
   { id: 'inactive', label: 'Inactive profiles' },
   { id: 'inactive_daily', label: 'Inactive today' },
 ];
+
+type AreaFilter = 'all' | 'missing' | 'covered';
 
 const VISUALS_STORAGE_KEY = 'reeses.map.visuals';
 const MODE_STORAGE_KEY = 'reeses.map.radiusMode';
@@ -49,8 +72,27 @@ function countLaunchesOnDay(
   return pktDayKey(lastLaunchedAt) === targetDay ? 1 : 0;
 }
 
+function computeBounds(accounts: PlacedAccount[]): LatLngBoundsTuple | null {
+  if (accounts.length === 0) return null;
+  let minLat = accounts[0].latitude;
+  let maxLat = accounts[0].latitude;
+  let minLng = accounts[0].longitude;
+  let maxLng = accounts[0].longitude;
+  for (const a of accounts) {
+    if (a.latitude < minLat) minLat = a.latitude;
+    if (a.latitude > maxLat) maxLat = a.latitude;
+    if (a.longitude < minLng) minLng = a.longitude;
+    if (a.longitude > maxLng) maxLng = a.longitude;
+  }
+  return [
+    [minLat, minLng],
+    [maxLat, maxLng],
+  ];
+}
+
 export function MapPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [visuals, setVisuals] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem(VISUALS_STORAGE_KEY);
@@ -79,7 +121,14 @@ export function MapPage() {
   const [LeafletMap, setLeafletMap] = useState<LeafletMapComponent | null>(null);
   const [tempPin, setTempPin] = useState<{ lat: number; lng: number } | null>(null);
   const [todayKey, setTodayKey] = useState(pktTodayKey);
-  const coverageScrollerRef = useRef<HTMLDivElement | null>(null);
+
+  // Interactive area focus & filtering
+  const [selectedArea, setSelectedArea] = useState<string | null>(null);
+  const [focusTrigger, setFocusTrigger] = useState(0);
+  const [fitAllTrigger, setFitAllTrigger] = useState(0);
+  const [areaSearch, setAreaSearch] = useState('');
+  const [areaFilter, setAreaFilter] = useState<AreaFilter>('all');
+  const [mobileTab, setMobileTab] = useState<'map' | 'areas'>('map');
 
   useEffect(() => {
     void import('../components/map/LeafletMap').then((mod) => {
@@ -112,12 +161,25 @@ export function MapPage() {
 
   const changeRadiusMode = (mode: MapRadiusMode) => {
     setRadiusMode(mode);
+    setSelectedArea(null);
     try {
       localStorage.setItem(MODE_STORAGE_KEY, mode);
     } catch {
       // Ignore storage write failure
     }
   };
+
+  const handleCopyCoords = useCallback(
+    async (coords: string) => {
+      try {
+        await navigator.clipboard.writeText(coords);
+        toast('Coordinates copied');
+      } catch {
+        toast('Copy failed', 'error');
+      }
+    },
+    [toast],
+  );
 
   const profilesQuery = useQuery<BrowserProfile[]>({
     queryKey: ['browser_profiles_map'],
@@ -221,20 +283,47 @@ export function MapPage() {
     };
   }, [priorityProfiles]);
 
+  const filteredCoverage = useMemo(() => {
+    const needle = areaSearch.trim().toLowerCase();
+    return coverage.filter(([area, counts]) => {
+      if (areaFilter === 'missing' && counts.covered >= counts.total) return false;
+      if (areaFilter === 'covered' && counts.covered === 0) return false;
+      if (needle && !area.toLowerCase().includes(needle)) return false;
+      return true;
+    });
+  }, [coverage, areaFilter, areaSearch]);
+
+  const focusBounds = useMemo(() => {
+    if (!selectedArea) return null;
+    const matching = priorityProfiles.filter(
+      (p) => (p.area?.trim() || 'Unassigned') === selectedArea,
+    );
+    return computeBounds(matching);
+  }, [priorityProfiles, selectedArea]);
+
+  const fitAllBounds = useMemo(() => computeBounds(priorityProfiles), [priorityProfiles]);
+
   const missingToday = priorityProfiles.length - coveredToday;
   const fullRadiusCount =
     radiusMode === 'all' || radiusMode === 'inactive' ? priorityProfiles.length : coveredToday;
 
-  const scrollCoverage = (direction: -1 | 1) => {
-    const node = coverageScrollerRef.current;
-    if (!node) return;
-    node.scrollBy({ left: direction * Math.round(node.clientWidth * 0.78), behavior: 'smooth' });
+  const handleSelectArea = (area: string) => {
+    setSelectedArea(area);
+    setFocusTrigger((n) => n + 1);
+    setMobileTab('map');
   };
+
+  const handleFitAll = () => {
+    setSelectedArea(null);
+    setFitAllTrigger((n) => n + 1);
+  };
+
+  const tempCoordsText = tempPin ? `${tempPin.lat.toFixed(5)}, ${tempPin.lng.toFixed(5)}` : '';
 
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
       {/* Page Header */}
-      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 px-4 md:px-6 pt-4 md:pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)] leading-tight">
             Coverage Map
@@ -244,7 +333,7 @@ export function MapPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-3 md:gap-4 text-[12.5px]">
           <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
             <span
               aria-hidden="true"
@@ -261,7 +350,7 @@ export function MapPage() {
             />
             <span>Missing today</span>
           </span>
-          <label className="inline-flex items-center gap-2 pl-4 border-l border-[var(--hairline)] text-[var(--text)] font-medium cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 pl-3 md:pl-4 border-l border-[var(--hairline)] text-[var(--text)] font-medium cursor-pointer select-none max-md:min-h-[36px]">
             <input
               type="checkbox"
               checked={visuals}
@@ -285,7 +374,7 @@ export function MapPage() {
                 type="button"
                 aria-selected={isActive}
                 onClick={() => changeRadiusMode(tab.id)}
-                className={`relative py-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
+                className={`relative py-2.5 max-md:min-h-[44px] inline-flex items-center text-[13px] font-medium whitespace-nowrap cursor-pointer transition-ui ${
                   isActive
                     ? 'text-[var(--accent)] font-semibold'
                     : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -304,17 +393,82 @@ export function MapPage() {
         </div>
       </div>
 
-      {/* Framed Main Split Work Surface */}
-      <div className="flex-1 min-h-0 p-4 md:p-6 overflow-y-auto lg:overflow-hidden flex flex-col">
+      {/* Mobile Map / Areas Segmented Switcher */}
+      <div className="shrink-0 lg:hidden px-4 pt-3 pb-0">
         <div
-          className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-[var(--hairline)] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] overflow-hidden"
+          role="tablist"
+          aria-label="Coverage view switcher"
+          className="grid grid-cols-2 rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-1 gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'map'}
+            onClick={() => setMobileTab('map')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium cursor-pointer transition-ui ${
+              mobileTab === 'map'
+                ? 'bg-[var(--surface)] text-[var(--text)] shadow-xs border border-[var(--hairline)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <MapIcon size={14} strokeWidth={1.75} />
+            <span>Map</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileTab === 'areas'}
+            onClick={() => setMobileTab('areas')}
+            className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-md text-[13px] font-medium cursor-pointer transition-ui ${
+              mobileTab === 'areas'
+                ? 'bg-[var(--surface)] text-[var(--text)] shadow-xs border border-[var(--hairline)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <List size={14} strokeWidth={1.75} />
+            <span>Areas</span>
+            <span className="font-mono-tabular text-[11.5px] opacity-70">({coverage.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Framed Main Split Work Surface */}
+      <div className="flex-1 min-h-0 p-4 md:p-6 overflow-hidden flex flex-col">
+        <div
+          className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-5 lg:divide-x divide-[var(--hairline)] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] overflow-hidden"
           style={{ boxShadow: 'var(--shadow-xs)' }}
         >
           {/* Left: Interactive Map */}
-          <div className="lg:col-span-3 flex flex-col min-h-[380px] lg:min-h-0 bg-[var(--surface)]">
+          <div
+            className={`lg:col-span-3 flex-col flex-1 min-h-0 bg-[var(--surface)] ${
+              mobileTab === 'map' ? 'flex' : 'hidden lg:flex'
+            }`}
+          >
             <div className="flex-1 min-h-0 relative">
-              {!visuals ? (
-                <div className="flex h-full min-h-[340px] flex-col items-center justify-center p-8 text-center bg-[var(--surface-subtle)]/50">
+              {profilesQuery.isError ? (
+                <div className="flex h-full min-h-[300px] flex-col items-center justify-center p-8 text-center bg-[var(--surface-subtle)]/50">
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] border border-[var(--hairline)] text-[var(--status-brick)] mb-3">
+                    <AlertCircle size={18} strokeWidth={1.75} />
+                  </span>
+                  <div className="text-[14px] font-semibold text-[var(--text)]">
+                    Could not load coverage profiles
+                  </div>
+                  <div className="mt-1 max-w-sm text-[12.5px] text-[var(--muted)]">
+                    {(profilesQuery.error as Error)?.message || 'Network or permission error.'}
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void profilesQuery.refetch()}
+                    >
+                      <RotateCcw size={13} strokeWidth={1.75} />
+                      <span>Retry</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : !visuals ? (
+                <div className="flex h-full min-h-[300px] flex-col items-center justify-center p-8 text-center bg-[var(--surface-subtle)]/50">
                   <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--surface)] border border-[var(--hairline)] text-[var(--muted)] mb-3">
                     <MapPin size={18} strokeWidth={1.75} />
                   </span>
@@ -327,7 +481,7 @@ export function MapPage() {
                   </div>
                 </div>
               ) : profilesQuery.isLoading || !LeafletMap ? (
-                <div className="flex h-full min-h-[340px] items-center justify-center text-[13px] text-[var(--muted)]">
+                <div className="flex h-full min-h-[300px] items-center justify-center text-[13px] text-[var(--muted)]">
                   Loading map...
                 </div>
               ) : (
@@ -337,55 +491,151 @@ export function MapPage() {
                   radiusMode={radiusMode}
                   tempPin={tempPin}
                   onMapClick={(lat, lng) => setTempPin({ lat, lng })}
+                  focusBounds={focusBounds}
+                  focusTrigger={focusTrigger}
+                  fitAllBounds={fitAllBounds}
+                  fitAllTrigger={fitAllTrigger}
+                  visible={mobileTab === 'map'}
+                  onCopyCoords={(coords) => void handleCopyCoords(coords)}
                 />
               )}
             </div>
 
-            <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface-subtle)]/60 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
-              <span>
-                {visuals
-                  ? 'Click anywhere on the map to drop a temporary 50-mile radius pin. Resets at 00:00 PKT.'
-                  : 'Turn map visuals on to inspect coverage circles and profile pins.'}
-              </span>
-              {tempPin && (
-                <button
-                  type="button"
-                  onClick={() => setTempPin(null)}
-                  className="font-medium text-[var(--status-brick)] hover:underline cursor-pointer"
-                >
-                  Clear temporary radius
-                </button>
-              )}
+            <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface-subtle)]/60 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {selectedArea ? (
+                  <span className="text-[var(--text)] font-medium truncate">
+                    Focused: {selectedArea}
+                  </span>
+                ) : (
+                  <span>
+                    {visuals
+                      ? 'Click map to drop a 50-mile pin · Resets at 00:00 PKT.'
+                      : 'Turn map visuals on to inspect coverage circles and pins.'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {tempPin && (
+                  <>
+                    <span className="font-mono-tabular text-[11.5px] text-[var(--text)]">
+                      {tempCoordsText}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyCoords(tempCoordsText)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                    >
+                      <Copy size={12} strokeWidth={1.75} />
+                      <span>Copy</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTempPin(null)}
+                      className="font-medium text-[var(--status-brick)] hover:underline cursor-pointer px-1 py-1"
+                    >
+                      Clear pin
+                    </button>
+                  </>
+                )}
+
+                {visuals && priorityProfiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleFitAll}
+                    title="Fit all visible profiles on map"
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                  >
+                    <Maximize2 size={12} strokeWidth={1.75} />
+                    <span>Fit all</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
           {/* Right: Coverage by Area */}
-          <div className="lg:col-span-2 flex flex-col min-h-0 bg-[var(--surface)] lg:overflow-hidden">
-            <div className="shrink-0 px-4 py-3 border-b border-[var(--hairline)] bg-[var(--surface-subtle)]/60 flex items-center justify-between gap-2">
-              <div>
-                <div className="text-[13.5px] font-semibold text-[var(--text)]">Coverage by area</div>
-                <div className="font-mono-tabular text-[11.5px] text-[var(--muted)] mt-0.5">
-                  {coveredToday} covered · {missingToday} missing · {coverage.length} areas
+          <div
+            className={`lg:col-span-2 flex-col flex-1 min-h-0 bg-[var(--surface)] overflow-hidden ${
+              mobileTab === 'areas' ? 'flex' : 'hidden lg:flex'
+            }`}
+          >
+            <div className="shrink-0 px-4 py-3 border-b border-[var(--hairline)] bg-[var(--surface-subtle)]/60 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[13.5px] font-semibold text-[var(--text)]">
+                    Coverage by area
+                  </div>
+                  <div className="font-mono-tabular text-[11.5px] text-[var(--muted)] mt-0.5">
+                    {coveredToday} covered · {missingToday} missing · {coverage.length} areas
+                  </div>
                 </div>
+                {selectedArea && (
+                  <button
+                    type="button"
+                    onClick={handleFitAll}
+                    className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer shrink-0"
+                  >
+                    Show all
+                  </button>
+                )}
               </div>
+
               {coverage.length > 0 && (
-                <div className="flex items-center gap-1 lg:hidden">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    aria-label="Scroll coverage areas left"
-                    onClick={() => scrollCoverage(-1)}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[140px]">
+                    <Search
+                      size={13}
+                      strokeWidth={1.75}
+                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+                    />
+                    <input
+                      type="text"
+                      value={areaSearch}
+                      onChange={(e) => setAreaSearch(e.target.value)}
+                      placeholder="Filter areas..."
+                      aria-label="Filter coverage areas"
+                      className="h-8 max-md:h-9 w-full rounded-md border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-7 text-[12.5px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:outline-none transition-ui"
+                    />
+                    {areaSearch && (
+                      <button
+                        type="button"
+                        aria-label="Clear area filter"
+                        onClick={() => setAreaSearch('')}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        <X size={12} strokeWidth={1.75} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Filter areas by coverage"
+                    className="inline-flex rounded-md border border-[var(--hairline)] bg-[var(--surface)] p-0.5"
                   >
-                    <ChevronLeft size={14} strokeWidth={1.75} />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    aria-label="Scroll coverage areas right"
-                    onClick={() => scrollCoverage(1)}
-                  >
-                    <ChevronRight size={14} strokeWidth={1.75} />
-                  </Button>
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        { id: 'missing', label: 'Missing' },
+                        { id: 'covered', label: 'Covered' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setAreaFilter(opt.id)}
+                        className={`px-2 py-1 max-md:py-1.5 text-[11.5px] font-medium rounded-[4px] cursor-pointer transition-ui ${
+                          areaFilter === opt.id
+                            ? 'bg-[var(--surface-selected)] text-[var(--accent)] font-semibold'
+                            : 'text-[var(--muted)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -394,22 +644,47 @@ export function MapPage() {
               <div className="px-4 py-10 text-center text-[13px] text-[var(--muted)]">
                 No profiles with coordinates in this view.
               </div>
+            ) : filteredCoverage.length === 0 ? (
+              <div className="px-4 py-10 text-center">
+                <div className="text-[13px] text-[var(--muted)]">
+                  No areas match the current filter.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAreaSearch('');
+                    setAreaFilter('all');
+                  }}
+                  className="mt-2.5 text-[12.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Reset area filter
+                </button>
+              </div>
             ) : (
-              <div
-                ref={coverageScrollerRef}
-                className="flex-1 min-h-0 flex lg:flex-col overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto divide-x lg:divide-x-0 lg:divide-y divide-[var(--hairline)]"
-              >
-                {coverage.map(([area, counts]) => {
+              <div className="flex-1 min-h-0 flex flex-col overflow-y-auto divide-y divide-[var(--hairline)]">
+                {filteredCoverage.map(([area, counts]) => {
                   const covered = counts.covered > 0;
                   const percent =
                     counts.total > 0 ? Math.round((counts.covered / counts.total) * 100) : 0;
+                  const isSelected = selectedArea === area;
                   return (
-                    <div
+                    <button
                       key={area}
-                      className="min-w-[220px] lg:min-w-0 px-4 py-3 shrink-0 hover:bg-[var(--surface-hover)] transition-ui"
+                      type="button"
+                      onClick={() => handleSelectArea(area)}
+                      className={`w-full text-left px-4 py-3 max-md:py-3.5 shrink-0 cursor-pointer transition-ui ${
+                        isSelected
+                          ? 'bg-[var(--surface-selected)]'
+                          : 'hover:bg-[var(--surface-hover)]'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[13px] text-[var(--text)] truncate" title={area}>
+                        <span
+                          className={`font-semibold text-[13px] truncate ${
+                            isSelected ? 'text-[var(--accent)]' : 'text-[var(--text)]'
+                          }`}
+                          title={area}
+                        >
                           {area}
                         </span>
                         <span
@@ -439,7 +714,7 @@ export function MapPage() {
                           {counts.total - counts.covered} missing
                         </span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
