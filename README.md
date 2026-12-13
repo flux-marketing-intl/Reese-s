@@ -39,6 +39,7 @@ Migrations live in `supabase/migrations/`:
 7. `20261208010000_ai_check_and_auto_mode.sql` – `20261208011500_fix_service_role_cron_rpc_security_definer.sql` — Pending count & atomic batch-claiming RPCs, server-side Auto AI settings/status helpers, `pg_cron` + `pg_net` schedule (`reeses-auto-ai-classify`), Vault secret (`ai_cron_secret`), and `service_role` RPC security-definer wrappers.
 8. `20261208150000_remove_daily_cap_and_add_ai_auto_runs.sql` — Removes the old daily limit column/check from `settings`, adds `public.ai_auto_runs` ledger + admin RLS, stale-run sweeping (4-minute timeout -> `'stale'`), overlap check against active `'started'` runs, and 14-day retention cleanup.
 9. `20261211160000_browser_profiles_and_map.sql` — Adds `public.browser_profiles` (ixBrowser profile directory, priority tiers, area coordinates, PKT launch tracking) and `public.browser_profile_performance` RPC.
+10. `20261213180000_raw_posts_phone_lookup.sql` — Adds `phone_lookup_status`, `phone_lookup_results`, `phone_lookup_at`, and `phone_lookup_error` columns on `public.raw_posts` for TruePeopleSearch wireless lookup results.
 
 Apply migrations to a linked Supabase project with:
 
@@ -55,6 +56,7 @@ Edge functions live in `supabase/functions/`:
 - `ingest-raw-post`: Chrome extension ingestion endpoint authenticated via `x-api-key` header. Idempotent on `post_link` and computes `included_keyword` server-side when omitted. (`verify_jwt: false`)
 - `classify-raw-posts`: Batched (10 per request, max 50 per run) OpenAI classification supporting both explicit `postIds` and atomic `mode: 'next_pending'` selection/claiming, with strict JSON schema validation and per-batch persistence. (`verify_jwt: true`)
 - `classify-raw-posts-auto`: Server-side scheduled AI classification worker invoked by `pg_cron` + `pg_net` and authenticated solely via `x-cron-secret` checked in constant time against Vault (`ai_cron_secret`), with overlap protection, `ai_auto_runs` ledger + stale run detection, and a 5-failure circuit breaker. (`verify_jwt: false`)
+- `apify-phone-lookup`: Looks up Wireless phone numbers and last-reported dates for `Qualified` raw posts via Apify (`clearpath/truepeoplesearch-scraper` by default, overrideable via `APIFY_ACTOR_ID`) using `APIFY_TOKEN`, moving 0-match posts automatically to `Number Not Found`. (`verify_jwt: true`)
 
 Deploy all functions:
 
@@ -63,6 +65,7 @@ supabase functions deploy admin-users
 supabase functions deploy ingest-raw-post --no-verify-jwt
 supabase functions deploy classify-raw-posts
 supabase functions deploy classify-raw-posts-auto --no-verify-jwt
+supabase functions deploy apify-phone-lookup
 ```
 
 > Redeploy `classify-raw-posts` and `classify-raw-posts-auto` after modifying `supabase/functions/_shared/ai-classifier.ts`.
@@ -78,6 +81,9 @@ Set required Edge Function secrets:
 
 ```bash
 supabase secrets set OPENAI_API_KEY=sk-...
+supabase secrets set APIFY_TOKEN=apify_api_...
+# Optional: override actor slug (defaults to clearpath~truepeoplesearch-scraper)
+# supabase secrets set APIFY_ACTOR_ID=memo23/truepeoplesearch-people-search-scraper
 ```
 
 (`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are automatically injected into Supabase Edge Functions.)

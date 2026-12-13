@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Plus, X } from 'lucide-react';
+import { Phone, Plus, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatUsPhoneInput, normalizePhone } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import type { InitialLead, RawPost } from '../../types/database';
+import type { InitialLead, RawPost, RawPostWirelessPhone } from '../../types/database';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
 
@@ -16,18 +16,24 @@ function extractPhoneFromText(text: string): string {
 
 interface ConvertLeadDialogProps {
   post: RawPost | null;
+  initialPhone?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConverted: () => void;
   onNumberNotFound?: (post: RawPost) => Promise<void> | void;
+  onLookupPhones?: (post: RawPost) => Promise<RawPost | null>;
+  lookingUpPhones?: boolean;
 }
 
 export function ConvertLeadDialog({
   post,
+  initialPhone,
   open,
   onOpenChange,
   onConverted,
   onNumberNotFound,
+  onLookupPhones,
+  lookingUpPhones = false,
 }: ConvertLeadDialogProps) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -49,7 +55,11 @@ export function ConvertLeadDialog({
   useEffect(() => {
     if (open && post) {
       setCustName(post.name || '');
-      setPhoneNumber(extractPhoneFromText(post.post_text || ''));
+      const fromText = extractPhoneFromText(post.post_text || '');
+      const firstActiveWireless = (post.phone_lookup_results ?? [])
+        .flatMap((c) => c.phones)
+        .find((ph) => !ph.isInactive)?.number;
+      setPhoneNumber(initialPhone || fromText || firstActiveWireless || '');
       setExtraPhones([]);
       setArea(post.area || post.account_area || '');
       setService(post.included_keyword || '');
@@ -58,7 +68,36 @@ export function ConvertLeadDialog({
       setDuplicateMatch(null);
       setError(null);
     }
-  }, [open, post]);
+  }, [open, post, initialPhone]);
+
+  const applySuggestedPhone = (phone: RawPostWirelessPhone) => {
+    const formatted = formatUsPhoneInput(phone.number);
+    const currentNorm = normalizePhone(phoneNumber);
+    const nextNorm = normalizePhone(formatted);
+    if (!currentNorm || currentNorm === nextNorm) {
+      setPhoneNumber(formatted);
+      return;
+    }
+    if (!extraPhones.some((ep) => normalizePhone(ep) === nextNorm)) {
+      setExtraPhones((prev) => [...prev, formatted]);
+    }
+  };
+
+  const handleFindPhonesClick = async () => {
+    if (!post || !onLookupPhones || lookingUpPhones) return;
+    const updated = await onLookupPhones(post);
+    if (!updated) return;
+    if (updated.phone_lookup_status === 'not_found') {
+      onOpenChange(false);
+      return;
+    }
+    const firstActive = (updated.phone_lookup_results ?? [])
+      .flatMap((c) => c.phones)
+      .find((ph) => !ph.isInactive)?.number;
+    if (firstActive && !normalizePhone(phoneNumber)) {
+      setPhoneNumber(formatUsPhoneInput(firstActive));
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -246,6 +285,94 @@ export function ConvertLeadDialog({
                     </span>
                     <StatusDot status={duplicateMatch.lead_status} />
                   </div>
+                </div>
+              )}
+
+              {post && (post.status === 'Qualified' || (post.phone_lookup_results?.length ?? 0) > 0) && (
+                <div className="mt-2 rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--muted)]">
+                      TruePeopleSearch Wireless
+                    </span>
+                    {onLookupPhones && post.status === 'Qualified' && !post.duplicate_detected && (
+                      <button
+                        type="button"
+                        disabled={lookingUpPhones}
+                        onClick={() => void handleFindPhonesClick()}
+                        className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        <Phone size={11} strokeWidth={1.5} />
+                        <span>
+                          {lookingUpPhones
+                            ? 'Searching…'
+                            : post.phone_lookup_status === 'idle'
+                              ? 'Find Wireless Phones'
+                              : 'Re-check'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  {post.phone_lookup_status === 'error' && post.phone_lookup_error && (
+                    <p className="mt-1 text-[11.5px] text-[var(--status-brick)]">
+                      {post.phone_lookup_error}
+                    </p>
+                  )}
+                  {(post.phone_lookup_results?.length ?? 0) === 0 ? (
+                    <p className="mt-1 text-[11.5px] text-[var(--muted)]">
+                      {post.phone_lookup_status === 'not_found'
+                        ? 'No wireless numbers found.'
+                        : 'Click Find Wireless Phones to search by name and area.'}
+                    </p>
+                  ) : (
+                    <div className="mt-1.5 space-y-1.5">
+                      {post.phone_lookup_results.map((cand, cIdx) => (
+                        <div key={`${cand.personId || cand.fullName}-${cIdx}`} className="space-y-1">
+                          <div className="text-[11px] text-[var(--muted)] truncate">
+                            <span className="font-medium text-[var(--text)]">{cand.fullName}</span>
+                            {cand.age !== null ? ` · ${cand.age}` : ''}
+                            {cand.livesIn ? ` · ${cand.livesIn}` : ''}
+                          </div>
+                          <div className="space-y-1">
+                            {cand.phones.map((ph) => {
+                              const isSelectedPrimary =
+                                normalizePhone(phoneNumber) === normalizePhone(ph.number);
+                              const isSelectedExtra = extraPhones.some(
+                                (ep) => normalizePhone(ep) === normalizePhone(ph.number),
+                              );
+                              return (
+                                <button
+                                  key={ph.e164}
+                                  type="button"
+                                  onClick={() => applySuggestedPhone(ph)}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-[4px] border px-2 py-1 text-left transition-ui cursor-pointer ${
+                                    isSelectedPrimary || isSelectedExtra
+                                      ? 'border-[var(--accent)] bg-[var(--surface-selected)]'
+                                      : 'border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`font-mono-tabular text-[12px] ${
+                                      ph.isInactive
+                                        ? 'text-[var(--muted)] line-through'
+                                        : 'text-[var(--text)] font-medium'
+                                    }`}
+                                  >
+                                    {ph.number}
+                                  </span>
+                                  <span className="font-mono-tabular text-[11px] text-[var(--muted)] truncate">
+                                    {ph.lastReported ? `Last ${ph.lastReported}` : 'No date'}
+                                    {ph.carrier ? ` · ${ph.carrier}` : ''}
+                                    {ph.isPrimary ? ' · Primary' : ''}
+                                    {ph.isInactive ? ' · Inactive' : ''}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Filter,
   FolderInput,
+  Phone,
   Rows3,
   Search,
   Sparkles,
@@ -38,7 +39,9 @@ import {
   RAW_POST_STATUSES,
   type AiAutoStatus,
   type InitialLead,
+  type PhoneLookupStatus,
   type RawPost,
+  type RawPostPhoneCandidate,
   type RawPostSection,
   type RawPostSectionHistory,
   type RawPostStatus,
@@ -113,11 +116,13 @@ export function RawPostsPage() {
   const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
   const [drawerPost, setDrawerPost] = useState<RawPost | null>(null);
   const [convertPost, setConvertPost] = useState<RawPost | null>(null);
+  const [convertInitialPhone, setConvertInitialPhone] = useState<string | undefined>(undefined);
   const [duplicateDialogPost, setDuplicateDialogPost] = useState<RawPost | null>(null);
   const [deletePostIds, setDeletePostIds] = useState<number[] | null>(null);
   const [deletingPosts, setDeletingPosts] = useState(false);
   const [classifying, setClassifying] = useState(false);
   const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
+  const [lookingUpPhones, setLookingUpPhones] = useState(false);
   const [movingWrongPosts, setMovingWrongPosts] = useState(false);
   const throttledInvalidate = useThrottledInvalidate(queryClient, 2500);
   const drawerPostIdRef = useRef<number | null>(null);
@@ -252,7 +257,7 @@ export function RawPostsPage() {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const columns =
-        'id, name, area, post_text, post_link, post_images, canonical_post_id, canonical_post_link, status, section, posted_at, captured_at, included_keyword, account, account_area, ai_classified_at, duplicate_detected, duplicate_match_type, duplicate_reason, duplicate_of_post_id, section_changed_by, section_changed_by_name, section_changed_at, previous_section, created_at, updated_at';
+        'id, name, area, post_text, post_link, post_images, canonical_post_id, canonical_post_link, status, section, posted_at, captured_at, included_keyword, account, account_area, ai_classified_at, duplicate_detected, duplicate_match_type, duplicate_reason, duplicate_of_post_id, section_changed_by, section_changed_by_name, section_changed_at, previous_section, phone_lookup_status, phone_lookup_results, phone_lookup_at, phone_lookup_error, created_at, updated_at';
       let query = supabase
         .from('raw_posts')
         .select(columns, needsExactCount ? { count: 'exact' } : undefined);
@@ -650,6 +655,149 @@ export function RawPostsPage() {
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
   };
 
+  // Apify TruePeopleSearch wireless phone lookup on Qualified raw posts
+  const handleRunPhoneLookup = async (
+    postIds: number[],
+    fromSelection = false,
+  ): Promise<RawPost | null> => {
+    if (lookingUpPhones || postIds.length === 0) return null;
+    if (postIds.length > 25) {
+      toast('Select up to 25 Qualified posts per phone lookup.', 'error');
+      return null;
+    }
+
+    setLookingUpPhones(true);
+    const { data, error } = await supabase.functions.invoke('apify-phone-lookup', {
+      body: { postIds },
+    });
+    setLookingUpPhones(false);
+
+    if (error) {
+      let msg = error.message;
+      try {
+        const ctx = (error as { context?: Response }).context;
+        if (ctx) {
+          const parsed = (await ctx.json().catch(() => null)) as { error?: string } | null;
+          if (parsed?.error) msg = parsed.error;
+        }
+      } catch {
+        // Ignore parse failures
+      }
+      toast(msg, 'error');
+      return null;
+    }
+
+    const res = (data ?? {}) as {
+      ok?: boolean;
+      checked?: number;
+      found?: number;
+      movedNotFound?: number;
+      skippedNotQualified?: number;
+      skippedNoLocation?: number;
+      errors?: number;
+      error?: string;
+      message?: string;
+      results?: Array<{
+        id: number;
+        phone_lookup_status: PhoneLookupStatus;
+        phone_lookup_results: RawPostPhoneCandidate[];
+        phone_lookup_at: string;
+        phone_lookup_error: string | null;
+        section: RawPostSection;
+        movedToNotFound: boolean;
+      }>;
+    };
+
+    const outcomeById = new Map((res.results ?? []).map((item) => [item.id, item]));
+    let updatedTarget: RawPost | null = null;
+
+    if (outcomeById.size > 0) {
+      queryClient.setQueriesData<{ rows: RawPost[]; total: number | null }>(
+        { queryKey: ['raw_posts_list'] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                rows: old.rows.map((r) => {
+                  const upd = outcomeById.get(r.id);
+                  return upd
+                    ? {
+                        ...r,
+                        phone_lookup_status: upd.phone_lookup_status,
+                        phone_lookup_results: upd.phone_lookup_results,
+                        phone_lookup_at: upd.phone_lookup_at,
+                        phone_lookup_error: upd.phone_lookup_error,
+                        section: upd.section,
+                      }
+                    : r;
+                }),
+              }
+            : old,
+      );
+
+      setDrawerPost((prev) => {
+        if (!prev) return prev;
+        const upd = outcomeById.get(prev.id);
+        if (!upd) return prev;
+        const nextPost = {
+          ...prev,
+          phone_lookup_status: upd.phone_lookup_status,
+          phone_lookup_results: upd.phone_lookup_results,
+          phone_lookup_at: upd.phone_lookup_at,
+          phone_lookup_error: upd.phone_lookup_error,
+          section: upd.section,
+        };
+        if (postIds.length === 1 && prev.id === postIds[0]) {
+          updatedTarget = nextPost;
+        }
+        return nextPost;
+      });
+
+      setConvertPost((prev) => {
+        if (!prev) return prev;
+        const upd = outcomeById.get(prev.id);
+        if (!upd) return prev;
+        const nextPost = {
+          ...prev,
+          phone_lookup_status: upd.phone_lookup_status,
+          phone_lookup_results: upd.phone_lookup_results,
+          phone_lookup_at: upd.phone_lookup_at,
+          phone_lookup_error: upd.phone_lookup_error,
+          section: upd.section,
+        };
+        if (postIds.length === 1 && prev.id === postIds[0]) {
+          updatedTarget = nextPost;
+        }
+        return nextPost;
+      });
+    }
+
+    if (res.error) {
+      toast(res.error, 'error');
+    } else if ((res.checked ?? 0) === 0 && res.message) {
+      toast(res.message);
+    } else {
+      const parts = [
+        `Checked ${res.checked ?? 0}`,
+        `${res.found ?? 0} with wireless`,
+        `${res.movedNotFound ?? 0} moved to Number Not Found`,
+      ];
+      if (res.skippedNotQualified) parts.push(`${res.skippedNotQualified} not Qualified`);
+      if (res.skippedNoLocation) parts.push(`${res.skippedNoLocation} missing US state/ZIP`);
+      if (res.errors) parts.push(`${res.errors} failed`);
+      toast(parts.join(' · '), { tone: res.errors ? 'error' : 'default' });
+    }
+
+    if (fromSelection) {
+      setSelectedIds(new Set());
+    }
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+    return updatedTarget;
+  };
+
   const columns = useMemo<ColumnDef<RawPost, unknown>[]>(
     () => [
       {
@@ -657,26 +805,50 @@ export function RawPostsPage() {
         accessorKey: 'name',
         header: 'Name',
         size: 165,
-        cell: ({ row }) => (
-          <div className="flex items-center justify-between gap-1.5 min-w-0">
-            <span className="font-medium text-[var(--text)] truncate">
-              {row.original.name || '—'}
-            </span>
-            {row.original.duplicate_detected && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDuplicateDialogPost(row.original);
-                }}
-                title={row.original.duplicate_reason || 'View duplicate details'}
-                className="shrink-0 font-mono-tabular text-[11px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
-              >
-                Dup
-              </button>
-            )}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const wirelessTotal = (row.original.phone_lookup_results ?? []).reduce(
+            (sum, c) => sum + c.phones.length,
+            0,
+          );
+          return (
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <span className="font-medium text-[var(--text)] truncate">
+                {row.original.name || '—'}
+              </span>
+              <span className="flex items-center gap-1.5 shrink-0">
+                {row.original.phone_lookup_status === 'found' && wirelessTotal > 0 && (
+                  <span
+                    title={`${wirelessTotal} wireless number${wirelessTotal === 1 ? '' : 's'} found`}
+                    className="font-mono-tabular text-[11px] text-[var(--accent)]"
+                  >
+                    {wirelessTotal}#
+                  </span>
+                )}
+                {row.original.phone_lookup_status === 'not_found' && (
+                  <span
+                    title="No wireless numbers found"
+                    className="font-mono-tabular text-[11px] text-[var(--muted)]"
+                  >
+                    0#
+                  </span>
+                )}
+                {row.original.duplicate_detected && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDuplicateDialogPost(row.original);
+                    }}
+                    title={row.original.duplicate_reason || 'View duplicate details'}
+                    className="font-mono-tabular text-[11px] text-[var(--muted)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    Dup
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        },
       },
       {
         id: 'area',
@@ -837,6 +1009,13 @@ export function RawPostsPage() {
   const selectedRows = useMemo(
     () => (postsQuery.data?.rows ?? []).filter((r) => selectedIds.has(r.id)),
     [postsQuery.data?.rows, selectedIds],
+  );
+  const selectedQualifiedIds = useMemo(
+    () =>
+      selectedRows
+        .filter((r) => r.status === 'Qualified' && !r.duplicate_detected)
+        .map((r) => r.id),
+    [selectedRows],
   );
 
   const activeFiltersCount = [
@@ -1008,11 +1187,33 @@ export function RawPostsPage() {
                 </span>
               </Button>
 
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={lookingUpPhones || selectedQualifiedIds.length === 0}
+                title={
+                  selectedQualifiedIds.length === 0
+                    ? 'Select Qualified (non-duplicate) posts to find wireless phones'
+                    : 'Run TruePeopleSearch lookup on selected Qualified posts'
+                }
+                onClick={() => void handleRunPhoneLookup(selectedQualifiedIds, true)}
+              >
+                <Phone size={13} strokeWidth={1.5} />
+                <span>
+                  {lookingUpPhones
+                    ? 'Finding phones…'
+                    : `Find Phones (${selectedQualifiedIds.length})`}
+                </span>
+              </Button>
+
               {selectedRows.length === 1 && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  onClick={() => setConvertPost(selectedRows[0])}
+                  onClick={() => {
+                    setConvertInitialPhone(undefined);
+                    setConvertPost(selectedRows[0]);
+                  }}
                 >
                   <UserPlus size={13} strokeWidth={1.75} />
                   <span>Convert to Initial Lead</span>
@@ -1457,6 +1658,23 @@ export function RawPostsPage() {
                   Duplicate details
                 </Button>
               )}
+              {drawerPost.status === 'Qualified' && !drawerPost.duplicate_detected && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={lookingUpPhones}
+                  onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                >
+                  <Phone size={13} strokeWidth={1.5} />
+                  <span>
+                    {lookingUpPhones
+                      ? 'Finding…'
+                      : drawerPost.phone_lookup_status === 'idle'
+                        ? 'Find Phones'
+                        : 'Re-check Phones'}
+                  </span>
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -1468,7 +1686,10 @@ export function RawPostsPage() {
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => setConvertPost(drawerPost)}
+                onClick={() => {
+                  setConvertInitialPhone(undefined);
+                  setConvertPost(drawerPost);
+                }}
               >
                 <UserPlus size={13} strokeWidth={1.5} />
                 <span>Convert to Lead</span>
@@ -1527,6 +1748,162 @@ export function RawPostsPage() {
                   ))}
                 </select>
               </div>
+            </div>
+
+            {/* Wireless Phones (TruePeopleSearch / Apify) */}
+            <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
+                  Wireless Phones · TruePeopleSearch
+                </span>
+                {drawerPost.phone_lookup_at && (
+                  <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                    Checked {formatRelativeTime(drawerPost.phone_lookup_at)}
+                  </span>
+                )}
+              </div>
+
+              {drawerPost.status !== 'Qualified' || drawerPost.duplicate_detected ? (
+                <div className="text-[12px] text-[var(--muted)]">
+                  {drawerPost.duplicate_detected
+                    ? 'Skipped for duplicate posts.'
+                    : 'Only Qualified posts can run TruePeopleSearch lookup.'}
+                </div>
+              ) : drawerPost.phone_lookup_status === 'idle' ? (
+                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+                  <span>Not looked up yet.</span>
+                  <button
+                    type="button"
+                    disabled={lookingUpPhones}
+                    onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                    className="text-[12px] text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {lookingUpPhones ? 'Finding…' : 'Find Wireless Phones'}
+                  </button>
+                </div>
+              ) : drawerPost.phone_lookup_status === 'not_found' ? (
+                <div className="text-[12px] text-[var(--muted)]">
+                  No wireless numbers found.
+                </div>
+              ) : drawerPost.phone_lookup_status === 'error' ? (
+                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--status-brick)]">
+                  <span className="truncate" title={drawerPost.phone_lookup_error || undefined}>
+                    {drawerPost.phone_lookup_error || 'Lookup failed'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={lookingUpPhones}
+                    onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                    className="shrink-0 text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (drawerPost.phone_lookup_results?.length ?? 0) === 0 ? (
+                <div className="text-[12px] text-[var(--muted)]">No wireless numbers found.</div>
+              ) : (
+                <div className="space-y-2.5">
+                  {drawerPost.phone_lookup_results.map((cand, idx) => (
+                    <div
+                      key={`${cand.personId || cand.fullName}-${idx}`}
+                      className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[12px]">
+                        <div className="min-w-0 truncate">
+                          <span className="font-medium text-[var(--text)]">{cand.fullName}</span>
+                          {cand.age !== null && (
+                            <span className="text-[var(--muted)]"> · {cand.age}</span>
+                          )}
+                          {cand.livesIn && (
+                            <span className="text-[var(--muted)]"> · {cand.livesIn}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0 font-mono-tabular text-[11px] text-[var(--muted)]">
+                          {cand.mostLikely && (
+                            <span className="text-[var(--accent)]">Most likely</span>
+                          )}
+                          {cand.matchConfidence !== null && (
+                            <span>{cand.matchConfidence}%</span>
+                          )}
+                          {cand.profileUrl && (
+                            <a
+                              href={cand.profileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label="Open TruePeopleSearch profile"
+                              className="text-[var(--muted)] hover:text-[var(--accent)]"
+                            >
+                              <ExternalLink size={12} strokeWidth={1.5} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <ul className="divide-y divide-[var(--hairline)]">
+                        {cand.phones.map((ph) => (
+                          <li
+                            key={ph.e164}
+                            className="flex items-center justify-between gap-2 py-1 first:pt-0.5 last:pb-0"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span
+                                  className={`font-mono-tabular text-[12.5px] ${
+                                    ph.isInactive
+                                      ? 'text-[var(--muted)] line-through'
+                                      : 'text-[var(--text)] font-medium'
+                                  }`}
+                                >
+                                  {ph.number}
+                                </span>
+                                <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                                  {ph.lastReported ? `Last ${ph.lastReported}` : 'Last —'}
+                                </span>
+                                {ph.isPrimary && (
+                                  <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
+                                    Primary
+                                  </span>
+                                )}
+                                {ph.isInactive && (
+                                  <span className="font-mono-tabular text-[11px] text-[var(--status-brick)]">
+                                    Inactive
+                                  </span>
+                                )}
+                              </div>
+                              {ph.carrier && (
+                                <div className="text-[11px] text-[var(--muted)] truncate">
+                                  {ph.carrier}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                aria-label={`Copy ${ph.number}`}
+                                onClick={() => void copyText(ph.number, 'Phone number')}
+                                className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                              >
+                                <Copy size={12} strokeWidth={1.5} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConvertInitialPhone(ph.number);
+                                  setConvertPost(drawerPost);
+                                }}
+                                className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                              >
+                                Use
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Full Post Text */}
@@ -1735,10 +2112,16 @@ export function RawPostsPage() {
 
       <ConvertLeadDialog
         post={convertPost}
+        initialPhone={convertInitialPhone}
         open={Boolean(convertPost)}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setConvertPost(null);
+          if (!nextOpen) {
+            setConvertPost(null);
+            setConvertInitialPhone(undefined);
+          }
         }}
+        onLookupPhones={(p) => handleRunPhoneLookup([p.id])}
+        lookingUpPhones={lookingUpPhones}
         onNumberNotFound={async (p) => {
           await handleMoveToSection([p.id], 'Number Not Found');
         }}

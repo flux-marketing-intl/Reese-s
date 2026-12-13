@@ -21,6 +21,29 @@ export const RAW_POST_STATUSES: RawPostStatus[] = ['New', 'Qualified', 'Not a le
 
 export type DuplicateMatchType = 'post_id' | 'canonical_link' | 'details_all_four';
 
+export type PhoneLookupStatus = 'idle' | 'found' | 'not_found' | 'error';
+
+export interface RawPostWirelessPhone {
+  number: string;
+  e164: string;
+  type: string;
+  carrier: string;
+  lastReported: string | null;
+  isPrimary: boolean;
+  isInactive: boolean;
+}
+
+export interface RawPostPhoneCandidate {
+  personId: string;
+  fullName: string;
+  age: number | null;
+  livesIn: string;
+  profileUrl: string | null;
+  matchConfidence: number | null;
+  mostLikely: boolean;
+  phones: RawPostWirelessPhone[];
+}
+
 export interface DuplicateSnapshot {
   id: number;
   name: string;
@@ -98,6 +121,10 @@ export interface RawPost {
   section_changed_by_name: string | null;
   section_changed_at: string | null;
   previous_section: string | null;
+  phone_lookup_status: PhoneLookupStatus;
+  phone_lookup_results: RawPostPhoneCandidate[];
+  phone_lookup_at: string | null;
+  phone_lookup_error: string | null;
   created_at: string;
   updated_at: string;
 }

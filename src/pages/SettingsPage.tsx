@@ -1114,6 +1114,7 @@ const ACTIVITY_ACTION_LABELS: Record<string, string> = {
   ai_classification_auto_run: 'Auto AI run',
   ai_classification_auto_disabled: 'Auto AI paused (failures)',
   ai_classification_auto_stale: 'Auto AI timed out (stale)',
+  apify_phone_lookup: 'Ran TruePeopleSearch phone lookup',
   lead_created: 'Created Initial Lead',
   lead_status_changed: 'Changed lead status',
   user_created: 'Created user',
