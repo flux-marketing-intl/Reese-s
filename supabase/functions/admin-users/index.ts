@@ -1,18 +1,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function json(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
-}
+import {
+  enforceRateLimit,
+  getClientIpKey,
+  handlePreflightOrForbiddenOrigin,
+} from '../_shared/security.ts';
 
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -23,13 +15,27 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
+    allowHeaders: 'authorization, x-client-info, apikey, content-type',
+  });
+  if (earlyResponse) return earlyResponse;
+
+  const json = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(data), {
+      status,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
 
   if (req.method !== 'POST') {
     return json({ error: 'Method not allowed' }, 405);
   }
+
+  const ipLimited = await enforceRateLimit(
+    null,
+    { bucket: `admin:ip:${getClientIpKey(req)}`, maxRequests: 40, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (ipLimited) return ipLimited;
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -64,6 +70,13 @@ Deno.serve(async (req: Request) => {
   if (!callerProfile?.is_active || callerRole?.role !== 'admin') {
     return json({ error: 'Admin privileges required' }, 403);
   }
+
+  const adminLimited = await enforceRateLimit(
+    adminClient,
+    { bucket: `admin:user:${caller.id}`, maxRequests: 30, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (adminLimited) return adminLimited;
 
   const actorName = callerProfile.full_name || callerProfile.email || 'Admin';
 

@@ -1,22 +1,48 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { corsHeaders, jsonResponse, runAiClassificationEngine } from '../_shared/ai-classifier.ts';
+import { jsonResponse, runAiClassificationEngine } from '../_shared/ai-classifier.ts';
+import {
+  enforceRateLimit,
+  getClientIpKey,
+  handlePreflightOrForbiddenOrigin,
+} from '../_shared/security.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
-  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
+  const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
+    allowHeaders: 'content-type, x-cron-secret',
+    serverOnly: true,
+  });
+  if (earlyResponse) return earlyResponse;
+
+  const json = (d: unknown, s = 200) => jsonResponse(d, s, corsHeaders);
+
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+
+  const ipLimited = await enforceRateLimit(
+    null,
+    { bucket: `ai-auto:ip:${getClientIpKey(req)}`, maxRequests: 20, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (ipLimited) return ipLimited;
 
   const url = Deno.env.get('SUPABASE_URL') ?? '';
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const openAiKey = Deno.env.get('OPENAI_API_KEY') ?? '';
-  if (!url || !key) return jsonResponse({ error: 'Missing Supabase credentials' }, 500);
+  if (!url || !key) return json({ error: 'Missing Supabase credentials' }, 500);
 
   const cronSecret = (req.headers.get('x-cron-secret') ?? '').trim();
-  if (!cronSecret) return jsonResponse({ error: 'Missing x-cron-secret header' }, 401);
+  if (!cronSecret) return json({ error: 'Missing x-cron-secret header' }, 401);
 
   const db = createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data: validSecret, error: secretErr } = await db.rpc('verify_ai_cron_secret', { p_secret: cronSecret });
-  if (secretErr || validSecret !== true) return jsonResponse({ error: 'Invalid cron secret' }, 401);
+  if (secretErr || validSecret !== true) return json({ error: 'Invalid cron secret' }, 401);
+
+  const rateLimited = await enforceRateLimit(
+    db,
+    { bucket: 'ai-auto:global', maxRequests: 5, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (rateLimited) return rateLimited;
 
   let body: { force?: boolean; run_id?: string; source?: string } = {};
   try { body = await req.json(); } catch { body = {}; }
@@ -53,7 +79,7 @@ Deno.serve(async (req: Request) => {
           .eq('id', runId)
           .eq('outcome', 'started');
       }
-      return jsonResponse({ ok: true, skipped_reason: reason });
+      return json({ ok: true, skipped_reason: reason });
     }
 
     const { count: activeClaims } = await db
@@ -68,7 +94,7 @@ Deno.serve(async (req: Request) => {
           .eq('id', runId)
           .eq('outcome', 'started');
       }
-      return jsonResponse({ ok: true, skipped_reason: 'overlap_active_claims' });
+      return json({ ok: true, skipped_reason: 'overlap_active_claims' });
     }
 
     // Create a started ledger row if caller omitted run_id (e.g. manual force invocation)
@@ -80,7 +106,7 @@ Deno.serve(async (req: Request) => {
         .gte('started_at', new Date(Date.now() - 240_000).toISOString());
       const { count: activeRuns } = await runningQuery;
       if ((activeRuns ?? 0) > 0) {
-        return jsonResponse({ ok: true, skipped_reason: 'overlap_active_run' });
+        return json({ ok: true, skipped_reason: 'overlap_active_run' });
       }
       const threeDaysAgoIso = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
       const { count: pendingCount } = await db
@@ -91,7 +117,7 @@ Deno.serve(async (req: Request) => {
         .eq('section', 'All Posts')
         .gte('captured_at', threeDaysAgoIso);
       if ((pendingCount ?? 0) === 0) {
-        return jsonResponse({ ok: true, skipped_reason: 'no_pending_posts' });
+        return json({ ok: true, skipped_reason: 'no_pending_posts' });
       }
       const { data: newRun, error: runInsErr } = await db
         .from('ai_auto_runs')
@@ -165,5 +191,5 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return jsonResponse(payload, status);
+  return json(payload, status);
 });

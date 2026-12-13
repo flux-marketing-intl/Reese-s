@@ -90,13 +90,11 @@ Important:
 - Do not classify a lead as YES solely because it involves residential work. The requested work must match at least one included service.
 - Do not allow one post in the batch to influence another post.`;
 
-export const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-cron-secret',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-export const jsonResponse = (d: unknown, s = 200) =>
+export const jsonResponse = (
+  d: unknown,
+  s = 200,
+  corsHeaders: Record<string, string> = { Vary: 'Origin' },
+) =>
   new Response(JSON.stringify(d), {
     status: s,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },

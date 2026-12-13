@@ -1,6 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import {
+  enforceRateLimit,
+  getClientIpKey,
+  handlePreflightOrForbiddenOrigin,
+} from '../_shared/security.ts';
+import {
   ALLOWED_FROM_STATUS_FOR_TARGET,
   HttpError,
   deduplicateConversationMessages,
@@ -16,13 +21,11 @@ import {
   type ChatOutboxStatus,
 } from './helpers.ts';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'content-type, x-connector-key',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function json(data: unknown, status = 200): Response {
+function jsonResponse(
+  data: unknown,
+  status = 200,
+  corsHeaders: Record<string, string> = { Vary: 'Origin' },
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -41,13 +44,24 @@ async function fetchKnownWhitelist(adminClient: AdminClient): Promise<Set<string
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
+    allowHeaders: 'content-type, x-connector-key',
+    serverOnly: true,
+  });
+  if (earlyResponse) return earlyResponse;
+
+  const json = (data: unknown, status = 200) => jsonResponse(data, status, corsHeaders);
 
   if (req.method !== 'POST') {
     return json({ error: 'Method not allowed' }, 405);
   }
+
+  const ipLimited = await enforceRateLimit(
+    null,
+    { bucket: `chat-connector:ip:${getClientIpKey(req)}`, maxRequests: 240, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (ipLimited) return ipLimited;
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -73,6 +87,13 @@ Deno.serve(async (req: Request) => {
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+
+    const rateLimited = await enforceRateLimit(
+      adminClient,
+      { bucket: 'chat-connector:global', maxRequests: 180, windowSeconds: 60 },
+      corsHeaders,
+    );
+    if (rateLimited) return rateLimited;
 
     if (action === 'heartbeat') {
       const { state, detail } = validateHeartbeatPayload(payload);

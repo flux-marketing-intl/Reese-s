@@ -1,6 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import {
+  enforceRateLimit,
+  getClientIpKey,
+  handlePreflightOrForbiddenOrigin,
+} from '../_shared/security.ts';
+import {
   ApifyPlanError,
   MAX_POST_IDS_PER_LOOKUP,
   buildTruePeopleSearchQuery,
@@ -9,13 +14,11 @@ import {
   type RawPostPhoneCandidate,
 } from './helpers.ts';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
-
-function jsonResponse(data: unknown, status = 200): Response {
+function jsonResponse(
+  data: unknown,
+  status = 200,
+  corsHeaders: Record<string, string> = { Vary: 'Origin' },
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -49,12 +52,14 @@ async function runSingleApifyLookup(
   query: string,
 ): Promise<RawPostPhoneCandidate[]> {
   const endpoint =
-    `https://api.apify.com/v2/acts/${actorSlug}/run-sync-get-dataset-items` +
-    `?token=${encodeURIComponent(apifyToken)}&timeout=90`;
+    `https://api.apify.com/v2/acts/${actorSlug}/run-sync-get-dataset-items?timeout=90`;
 
   const response = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apifyToken}`,
+    },
     body: JSON.stringify({
       names: [query],
       maxItems: 5,
@@ -87,12 +92,23 @@ async function runSingleApifyLookup(
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
+    allowHeaders: 'authorization, x-client-info, apikey, content-type',
+  });
+  if (earlyResponse) return earlyResponse;
+
+  const json = (data: unknown, status = 200) => jsonResponse(data, status, corsHeaders);
+
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed' }, 405);
+    return json({ error: 'Method not allowed' }, 405);
   }
+
+  const ipLimited = await enforceRateLimit(
+    null,
+    { bucket: `apify:ip:${getClientIpKey(req)}`, maxRequests: 40, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (ipLimited) return ipLimited;
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -101,13 +117,13 @@ Deno.serve(async (req: Request) => {
   const actorSlug = normalizeActorSlug(Deno.env.get('APIFY_ACTOR_ID'));
 
   if (!supabaseUrl || !serviceRoleKey) {
-    return jsonResponse({ error: 'Missing Supabase server credentials' }, 500);
+    return json({ error: 'Missing Supabase server credentials' }, 500);
   }
 
   const authHeader = req.headers.get('Authorization') ?? '';
   const tok = authHeader.replace(/^Bearer\s+/i, '').trim();
   if (!tok) {
-    return jsonResponse({ error: 'Missing authorization token' }, 401);
+    return json({ error: 'Missing authorization token' }, 401);
   }
 
   const db = createClient(supabaseUrl, serviceRoleKey, {
@@ -119,7 +135,7 @@ Deno.serve(async (req: Request) => {
     error: authErr,
   } = await db.auth.getUser(tok);
   if (authErr || !caller) {
-    return jsonResponse({ error: 'Invalid or expired session' }, 401);
+    return json({ error: 'Invalid or expired session' }, 401);
   }
 
   const [{ data: profile }, { data: roleRow }] = await Promise.all([
@@ -128,11 +144,18 @@ Deno.serve(async (req: Request) => {
   ]);
 
   if (!profile?.is_active || !roleRow || !['admin', 'lead_updater'].includes(roleRow.role)) {
-    return jsonResponse({ error: 'Authorized team member required' }, 403);
+    return json({ error: 'Authorized team member required' }, 403);
   }
 
+  const userLimited = await enforceRateLimit(
+    db,
+    { bucket: `apify:user:${caller.id}`, maxRequests: 20, windowSeconds: 60 },
+    corsHeaders,
+  );
+  if (userLimited) return userLimited;
+
   if (!apifyToken) {
-    return jsonResponse(
+    return json(
       { error: 'APIFY_TOKEN secret is not configured in Supabase Edge Function Secrets' },
       503,
     );
@@ -142,7 +165,7 @@ Deno.serve(async (req: Request) => {
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: 'Invalid JSON body' }, 400);
+    return json({ error: 'Invalid JSON body' }, 400);
   }
 
   const postIds = Array.isArray(body.postIds)
@@ -150,10 +173,10 @@ Deno.serve(async (req: Request) => {
     : [];
 
   if (postIds.length === 0) {
-    return jsonResponse({ error: 'Select at least one post to look up' }, 400);
+    return json({ error: 'Select at least one post to look up' }, 400);
   }
   if (postIds.length > MAX_POST_IDS_PER_LOOKUP) {
-    return jsonResponse(
+    return json(
       { error: `Maximum ${MAX_POST_IDS_PER_LOOKUP} posts per lookup run` },
       400,
     );
@@ -165,7 +188,7 @@ Deno.serve(async (req: Request) => {
     .in('id', postIds);
 
   if (fetchErr) {
-    return jsonResponse({ error: fetchErr.message }, 500);
+    return json({ error: fetchErr.message }, 500);
   }
 
   // Use caller-scoped client when moving sections so triggers stamp section_changed_by accurately.
@@ -197,7 +220,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (queue.length === 0) {
-    return jsonResponse({
+    return json({
       ok: true,
       actor: actorSlug,
       checked: 0,
@@ -344,7 +367,7 @@ Deno.serve(async (req: Request) => {
     },
   });
 
-  return jsonResponse({
+  return json({
     ok: !fatalError,
     actor: actorSlug,
     checked: outcomes.length,

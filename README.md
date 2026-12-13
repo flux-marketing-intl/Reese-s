@@ -40,6 +40,7 @@ Migrations live in `supabase/migrations/`:
 8. `20261208150000_remove_daily_cap_and_add_ai_auto_runs.sql` — Removes the old daily limit column/check from `settings`, adds `public.ai_auto_runs` ledger + admin RLS, stale-run sweeping (4-minute timeout -> `'stale'`), overlap check against active `'started'` runs, and 14-day retention cleanup.
 9. `20261211160000_browser_profiles_and_map.sql` — Adds `public.browser_profiles` (ixBrowser profile directory, priority tiers, area coordinates, PKT launch tracking) and `public.browser_profile_performance` RPC.
 10. `20261213180000_raw_posts_phone_lookup.sql` — Adds `phone_lookup_status`, `phone_lookup_results`, `phone_lookup_at`, and `phone_lookup_error` columns on `public.raw_posts` for TruePeopleSearch wireless lookup results.
+11. `20261213190000_edge_rate_limits.sql` — Adds `private.edge_rate_limits` and `public.check_edge_rate_limit` (`service_role` only) for global Edge Function rate limiting.
 
 Apply migrations to a linked Supabase project with:
 
@@ -82,8 +83,11 @@ Set required Edge Function secrets:
 ```bash
 supabase secrets set OPENAI_API_KEY=sk-...
 supabase secrets set APIFY_TOKEN=apify_api_...
+supabase secrets set ALLOWED_ORIGINS=https://your-app.vercel.app
 # Optional: override actor slug (defaults to clearpath~truepeoplesearch-scraper)
 # supabase secrets set APIFY_ACTOR_ID=memo23/truepeoplesearch-people-search-scraper
+# Optional: restrict Chrome extension IDs allowed to call ingest-raw-post via CORS
+# supabase secrets set ALLOWED_EXTENSION_IDS=abcdefghijklmnopqrstuvwxyzabcdef
 ```
 
 (`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are automatically injected into Supabase Edge Functions.)
