@@ -87,6 +87,82 @@ export async function pingIxBrowserBridge(): Promise<{ ok: boolean; error?: stri
   }
 }
 
+export interface IxBrowserRemoteProfile {
+  profile_id: number | string;
+  name: string;
+  group_name?: string | null;
+  note?: string | null;
+  tag_name?: string | null;
+  last_open_time?: number | null;
+}
+
+export async function fetchIxBrowserProfiles(): Promise<IxBrowserRemoteProfile[]> {
+  // 1. Try local ixBrowser Bridge (/profiles)
+  let bridgeReturned404 = false;
+  try {
+    const res = await fetch(`${BRIDGE_URL}/profiles`, {
+      method: 'GET',
+      credentials: 'omit',
+    });
+    if (res.status === 404) {
+      bridgeReturned404 = true;
+    } else {
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        profiles?: IxBrowserRemoteProfile[];
+      };
+      if (!res.ok || body.ok === false) {
+        throw new Error(body.error || `ixBrowser profile sync failed (HTTP ${res.status})`);
+      }
+      return Array.isArray(body.profiles) ? body.profiles : [];
+    }
+  } catch (err) {
+    const isNetworkErr =
+      err instanceof TypeError || /failed to fetch|network/i.test(String(err));
+    if (!isNetworkErr) {
+      throw err instanceof Error ? err : new Error(IXBROWSER_UNREACHABLE);
+    }
+  }
+
+  // 2. Fallback to direct ixBrowser local OpenAPI (/profile-list) when bridge isn't running or is older
+  try {
+    const profiles: IxBrowserRemoteProfile[] = [];
+    const limit = 100;
+    let total = 0;
+
+    for (let page = 1; page <= 20; page++) {
+      const res = await fetch(`${DIRECT_IX_API}/profile-list`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'omit',
+        body: JSON.stringify({ page, limit }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: { code?: number; message?: string };
+        data?: { total?: number; data?: IxBrowserRemoteProfile[] };
+      } | null;
+      const code = json?.error?.code;
+      if (!res.ok || (code !== undefined && code !== 0)) {
+        throw new Error(json?.error?.message || `ixBrowser refused /profile-list (HTTP ${res.status})`);
+      }
+      const batch = Array.isArray(json?.data?.data) ? json.data.data : [];
+      if (typeof json?.data?.total === 'number') total = json.data.total;
+      profiles.push(...batch);
+      if (batch.length < limit || (total > 0 && profiles.length >= total)) break;
+    }
+
+    return profiles;
+  } catch (directErr) {
+    if (bridgeReturned404 || directErr instanceof TypeError) {
+      throw new Error(
+        'Please update & restart the local ixBrowser Bridge (click Bridge to download) and make sure ixBrowser Desktop is running.',
+      );
+    }
+    throw directErr instanceof Error ? directErr : new Error(IXBROWSER_UNREACHABLE);
+  }
+}
+
 export async function downloadIxBrowserBridgeZip(): Promise<void> {
   const JSZip = (await import('jszip')).default;
   const zip = new JSZip();

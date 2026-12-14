@@ -15,4 +15,4 @@ Setup:
 1. Extract this folder somewhere permanent (e.g. C:\ixbrowser-bridge).
 2. Double-click install.bat (runs silently now + adds a Windows Startup item).
    Or double-click start.bat to run it in a terminal window for testing.
-3. Keep ixBrowser Desktop running, then click Launch in Reese's -> Browser Profiles.
+3. Keep ixBrowser Desktop running, then click Sync ixBrowser or Launch in Reese's -> Browser Profiles.

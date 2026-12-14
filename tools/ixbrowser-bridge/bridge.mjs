@@ -80,6 +80,31 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/profiles') {
+      const limit = 100;
+      const profiles = [];
+      let total = 0;
+
+      for (let page = 1; page <= 20; page++) {
+        const resData = await callIxApi('/profile-list', { page, limit });
+        const batch = Array.isArray(resData?.data) ? resData.data : [];
+        if (typeof resData?.total === 'number') {
+          total = resData.total;
+        }
+        profiles.push(...batch);
+        if (batch.length < limit || (total > 0 && profiles.length >= total)) {
+          break;
+        }
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        total: total || profiles.length,
+        profiles,
+      });
+      return;
+    }
+
     if (pathname.startsWith('/launch/')) {
       const profileId = coerceProfileId(pathname.slice('/launch/'.length));
       if (!profileId) {

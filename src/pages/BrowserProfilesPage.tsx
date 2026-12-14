@@ -6,6 +6,7 @@ import {
   Info,
   Pencil,
   Plus,
+  RefreshCw,
   Rocket,
   Rows3,
   Search,
@@ -15,7 +16,12 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { formatDateTime } from '../lib/format';
-import { downloadIxBrowserBridgeZip, launchIxBrowserProfile } from '../lib/ixbrowser';
+import {
+  downloadIxBrowserBridgeZip,
+  fetchIxBrowserProfiles,
+  launchIxBrowserProfile,
+} from '../lib/ixbrowser';
+import { geocodeUsArea } from '../lib/geocode';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -94,6 +100,7 @@ export function BrowserProfilesPage() {
   const [noteFor, setNoteFor] = useState<BrowserProfile | null>(null);
   const [howToOpen, setHowToOpen] = useState(false);
   const [downloadingBridge, setDownloadingBridge] = useState(false);
+  const [syncingIx, setSyncingIx] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<
     { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
   >(null);
@@ -405,6 +412,161 @@ export function BrowserProfilesPage() {
       toast(err instanceof Error ? err.message : 'Failed to build bridge download', 'error');
     } finally {
       setDownloadingBridge(false);
+    }
+  };
+
+  const handleSyncIxBrowser = async () => {
+    if (syncingIx) return;
+    setSyncingIx(true);
+    try {
+      const remoteProfiles = await fetchIxBrowserProfiles();
+      if (remoteProfiles.length === 0) {
+        toast('No profiles found in ixBrowser.');
+        return;
+      }
+
+      const existingByIxId = new Map(allProfiles.map((p) => [p.ix_profile_id.trim(), p]));
+      const dedupRemote = new Map<string, (typeof remoteProfiles)[number]>();
+      for (const rp of remoteProfiles) {
+        const ixId = String(rp.profile_id ?? '').trim();
+        if (ixId && !dedupRemote.has(ixId)) {
+          dedupRemote.set(ixId, rp);
+        }
+      }
+
+      const uniqueMissingAreas = new Set<string>();
+      for (const [ixId, rp] of dedupRemote) {
+        const area = String(rp.note ?? '').trim();
+        if (!area) continue;
+        const existing = existingByIxId.get(ixId);
+        if (!existing || existing.latitude === null || existing.longitude === null) {
+          uniqueMissingAreas.add(area);
+        }
+      }
+
+      const areaCoords = new Map<string, { latitude: number; longitude: number } | null>();
+      const areasArr = Array.from(uniqueMissingAreas);
+      for (let i = 0; i < areasArr.length; i += 5) {
+        const chunk = areasArr.slice(i, i + 5);
+        await Promise.all(
+          chunk.map(async (area) => {
+            areaCoords.set(area, await geocodeUsArea(area));
+          }),
+        );
+      }
+
+      const toInsert: Array<{
+        ix_profile_id: string;
+        profile_name: string;
+        group_name: string | null;
+        account_area: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        is_active: boolean;
+        profile_priority: ProfilePriority;
+        created_by: string | null;
+      }> = [];
+
+      const toUpdate: Array<{
+        id: string;
+        profile_name: string;
+        group_name: string | null;
+        account_area: string | null;
+        latitude: number | null;
+        longitude: number | null;
+      }> = [];
+
+      let geocodedCount = 0;
+
+      for (const [ixId, rp] of dedupRemote) {
+        const nextName = String(rp.name ?? '').trim() || `Profile ${ixId}`;
+        const nextGroup = String(rp.group_name ?? '').trim() || null;
+        const nextArea = String(rp.note ?? '').trim() || null;
+        const existing = existingByIxId.get(ixId);
+
+        if (!existing) {
+          const coords = nextArea ? (areaCoords.get(nextArea) ?? null) : null;
+          if (coords) geocodedCount++;
+          toInsert.push({
+            ix_profile_id: ixId,
+            profile_name: nextName,
+            group_name: nextGroup,
+            account_area: nextArea,
+            latitude: coords?.latitude ?? null,
+            longitude: coords?.longitude ?? null,
+            is_active: true,
+            profile_priority: 'none',
+            created_by: user?.id ?? null,
+          });
+          continue;
+        }
+
+        let nextLat = existing.latitude;
+        let nextLng = existing.longitude;
+        if ((nextLat === null || nextLng === null) && nextArea) {
+          const coords = areaCoords.get(nextArea) ?? null;
+          if (coords) {
+            nextLat = coords.latitude;
+            nextLng = coords.longitude;
+            geocodedCount++;
+          }
+        }
+
+        const changed =
+          existing.profile_name !== nextName ||
+          (existing.group_name ?? null) !== nextGroup ||
+          (existing.account_area ?? null) !== nextArea ||
+          existing.latitude !== nextLat ||
+          existing.longitude !== nextLng;
+
+        if (changed) {
+          toUpdate.push({
+            id: existing.id,
+            profile_name: nextName,
+            group_name: nextGroup,
+            account_area: nextArea,
+            latitude: nextLat,
+            longitude: nextLng,
+          });
+        }
+      }
+
+      for (let i = 0; i < toInsert.length; i += 50) {
+        const { error } = await supabase
+          .from('browser_profiles')
+          .insert(toInsert.slice(i, i + 50));
+        if (error) throw new Error(error.message);
+      }
+
+      for (let i = 0; i < toUpdate.length; i += 5) {
+        await Promise.all(
+          toUpdate.slice(i, i + 5).map(async (upd) => {
+            const { error } = await supabase
+              .from('browser_profiles')
+              .update({
+                profile_name: upd.profile_name,
+                group_name: upd.group_name,
+                account_area: upd.account_area,
+                latitude: upd.latitude,
+                longitude: upd.longitude,
+              })
+              .eq('id', upd.id);
+            if (error) throw new Error(error.message);
+          }),
+        );
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
+
+      const parts = [`Synced ${dedupRemote.size} ixBrowser profiles`];
+      parts.push(`${toInsert.length} added`);
+      if (toUpdate.length > 0) parts.push(`${toUpdate.length} updated`);
+      if (geocodedCount > 0) parts.push(`${geocodedCount} mapped`);
+      toast(parts.join(' · '));
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'ixBrowser sync failed', 'error');
+    } finally {
+      setSyncingIx(false);
     }
   };
 
@@ -750,6 +912,20 @@ export function BrowserProfilesPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={syncingIx}
+                  onClick={() => void handleSyncIxBrowser()}
+                  title="Import and sync profiles directly from local ixBrowser Desktop API"
+                >
+                  <RefreshCw
+                    size={13}
+                    strokeWidth={1.5}
+                    className={`text-[var(--muted)] ${syncingIx ? 'animate-spin' : ''}`}
+                  />
+                  <span>{syncingIx ? 'Syncing…' : 'Sync ixBrowser'}</span>
+                </Button>
                 <Button
                   size="sm"
                   variant="secondary"
