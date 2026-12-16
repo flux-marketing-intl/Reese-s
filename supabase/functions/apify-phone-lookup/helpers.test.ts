@@ -123,5 +123,14 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
     planErrThrown = err instanceof ApifyPlanError;
   }
   assertEqual(planErrThrown, true, 'freePlanNote throws ApifyPlanError instead of empty not_found');
+
+  let datasetErrThrown = false;
+  try {
+    parseApifyPersonResults([{ error: 'Monthly usage limit exceeded' }]);
+  } catch (err) {
+    datasetErrThrown = err instanceof ApifyPlanError;
+  }
+  assertEqual(datasetErrThrown, true, 'dataset error item throws instead of returning empty not_found');
+
   assertEqual(cleanPersonName('Jane Doe (Springfield)'), 'Jane Doe', 'strips parenthetical noise');
 });

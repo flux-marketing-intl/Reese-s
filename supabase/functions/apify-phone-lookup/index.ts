@@ -46,15 +46,27 @@ interface LookupOutcome {
   wirelessCount: number;
 }
 
+function parseApifyErrorText(errText: string, fallbackStatus: number): string {
+  let msg = `Apify lookup failed (HTTP ${fallbackStatus})`;
+  try {
+    const parsed = JSON.parse(errText) as { error?: { message?: string }; message?: string };
+    msg = parsed?.error?.message || parsed?.message || msg;
+  } catch {
+    if (errText.trim()) msg = errText.trim().slice(0, 220);
+  }
+  return msg;
+}
+
 async function runSingleApifyLookup(
+  postId: number,
   actorSlug: string,
   apifyToken: string,
   query: string,
 ): Promise<RawPostPhoneCandidate[]> {
-  const endpoint =
-    `https://api.apify.com/v2/acts/${actorSlug}/run-sync-get-dataset-items?timeout=90`;
+  const startedMs = Date.now();
+  const runEndpoint = `https://api.apify.com/v2/acts/${actorSlug}/runs?waitForFinish=90`;
 
-  const response = await fetch(endpoint, {
+  const runResponse = await fetch(runEndpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -64,31 +76,92 @@ async function runSingleApifyLookup(
       names: [query],
       maxItems: 5,
       maxResultsPerSearch: 5,
-      maxItemsPerSearch: 5,
       wirelessOnly: true,
       onlyWithContacts: true,
       includeEmails: false,
       includeProfileDetails: true,
+      fillMissingContacts: true,
     }),
   });
 
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    let msg = `Apify lookup failed (HTTP ${response.status})`;
-    try {
-      const parsed = JSON.parse(errText) as { error?: { message?: string }; message?: string };
-      msg = parsed?.error?.message || parsed?.message || msg;
-    } catch {
-      if (errText.trim()) msg = errText.trim().slice(0, 220);
-    }
-    if (response.status === 401 || response.status === 402 || response.status === 403) {
+  if (!runResponse.ok) {
+    const errText = await runResponse.text().catch(() => '');
+    const msg = parseApifyErrorText(errText, runResponse.status);
+    console.warn(
+      `[apify-phone-lookup] postId=${postId} runHttp=${runResponse.status} err=${JSON.stringify(msg)}`,
+    );
+    if (
+      runResponse.status === 401 ||
+      runResponse.status === 402 ||
+      runResponse.status === 403 ||
+      /usage|limit|credit|billing|quota|balance/i.test(msg)
+    ) {
       throw new ApifyPlanError(msg);
     }
     throw new Error(msg);
   }
 
-  const datasetItems = await response.json();
-  return parseApifyPersonResults(datasetItems);
+  const runEnvelope = (await runResponse.json().catch(() => null)) as {
+    data?: {
+      id?: string;
+      status?: string;
+      statusMessage?: string | null;
+      defaultDatasetId?: string;
+      usageTotalUsd?: number;
+    };
+  } | null;
+
+  const run = runEnvelope?.data;
+  const runId = run?.id ?? 'unknown';
+  const runStatus = run?.status ?? 'UNKNOWN';
+  const statusMsg = typeof run?.statusMessage === 'string' ? run.statusMessage.trim() : '';
+  const datasetId = run?.defaultDatasetId ?? '';
+
+  if (runStatus !== 'SUCCEEDED' || !datasetId) {
+    const reason = statusMsg
+      ? `Apify run ${runStatus}: ${statusMsg}`
+      : `Apify run finished with status ${runStatus}`;
+    console.warn(
+      `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} durationMs=${Date.now() - startedMs}`,
+    );
+    if (/usage|limit|credit|billing|quota|balance|exceeded|free/i.test(reason)) {
+      throw new ApifyPlanError(reason);
+    }
+    throw new Error(reason);
+  }
+
+  const datasetEndpoint = `https://api.apify.com/v2/datasets/${datasetId}/items?clean=true`;
+  const datasetResp = await fetch(datasetEndpoint, {
+    headers: { Authorization: `Bearer ${apifyToken}` },
+  });
+
+  if (!datasetResp.ok) {
+    const errText = await datasetResp.text().catch(() => '');
+    const msg = parseApifyErrorText(errText, datasetResp.status);
+    console.warn(
+      `[apify-phone-lookup] postId=${postId} runId=${runId} datasetHttp=${datasetResp.status} err=${JSON.stringify(msg)}`,
+    );
+    throw new Error(msg);
+  }
+
+  const datasetItems = await datasetResp.json();
+  const itemCount = Array.isArray(datasetItems) ? datasetItems.length : 0;
+  const firstKeys =
+    Array.isArray(datasetItems) &&
+    datasetItems[0] &&
+    typeof datasetItems[0] === 'object' &&
+    !Array.isArray(datasetItems[0])
+      ? Object.keys(datasetItems[0] as Record<string, unknown>).slice(0, 12).join(',')
+      : '';
+
+  const candidates = parseApifyPersonResults(datasetItems);
+  const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
+
+  console.info(
+    `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} rawItems=${itemCount} candidates=${candidates.length} wireless=${wirelessCount} usageUsd=${run?.usageTotalUsd ?? 'na'} durationMs=${Date.now() - startedMs} firstKeys=${firstKeys}`,
+  );
+
+  return candidates;
 }
 
 Deno.serve(async (req: Request) => {
@@ -254,7 +327,7 @@ Deno.serve(async (req: Request) => {
         const nowIso = new Date().toISOString();
 
         try {
-          const candidates = await runSingleApifyLookup(actorSlug, apifyToken, query);
+          const candidates = await runSingleApifyLookup(row.id, actorSlug, apifyToken, query);
           const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
 
           if (wirelessCount > 0) {

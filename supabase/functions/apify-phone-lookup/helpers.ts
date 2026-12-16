@@ -238,6 +238,7 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
   if (!Array.isArray(items) || items.length === 0) return [];
 
   let sawFreePlanNote = false;
+  let datasetErrorNote = '';
   let totalPhonesAcrossItems = 0;
   const candidates: RawPostPhoneCandidate[] = [];
 
@@ -247,6 +248,15 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
 
     if (typeof item.freePlanNote === 'string' && item.freePlanNote.trim()) {
       sawFreePlanNote = true;
+    }
+    const rawErrNote =
+      (typeof item.error === 'string' && item.error.trim()) ||
+      (typeof item.errorMessage === 'string' && item.errorMessage.trim()) ||
+      (typeof item.error_message === 'string' && item.error_message.trim()) ||
+      (!item.fullName && !item.name && !item.personId && typeof item.message === 'string' && item.message.trim()) ||
+      '';
+    if (rawErrNote && !datasetErrorNote) {
+      datasetErrorNote = rawErrNote;
     }
 
     const phoneMap = new Map<string, RawPostWirelessPhone>();
@@ -347,6 +357,13 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
     throw new ApifyPlanError(
       'This Apify actor requires a paid Apify plan to return phone numbers. Switch APIFY_ACTOR_ID to clearpath~truepeoplesearch-scraper (default) or upgrade your Apify plan.',
     );
+  }
+
+  if (datasetErrorNote && totalPhonesAcrossItems === 0) {
+    if (/usage|limit|credit|plan|billing|quota|paid|upgrade|balance/i.test(datasetErrorNote)) {
+      throw new ApifyPlanError(`Apify returned a plan/limit error: ${datasetErrorNote.slice(0, 220)}`);
+    }
+    throw new Error(`Apify actor error: ${datasetErrorNote.slice(0, 220)}`);
   }
 
   return candidates.sort((a, b) => {
