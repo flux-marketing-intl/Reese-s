@@ -55,6 +55,13 @@ function normalizeImageList(val: unknown): string[] {
     try {
       const parsed = new URL(trimmed);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      if (
+        /(?:^|\.)nextdoor\.com$/i.test(parsed.hostname) &&
+        /\/post_photos\//i.test(parsed.pathname)
+      ) {
+        parsed.search = '';
+        parsed.hash = '';
+      }
       const href = parsed.toString();
       if (!seen.has(href)) {
         seen.add(href);
