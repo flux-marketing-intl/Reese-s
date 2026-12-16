@@ -262,9 +262,7 @@ export function RawPostsPage() {
         .from('raw_posts')
         .select(columns, needsExactCount ? { count: 'exact' } : undefined);
 
-      if (activeSection !== 'All Posts') {
-        query = query.eq('section', activeSection);
-      }
+      query = query.eq('section', activeSection);
       if (statusFilter) {
         query = query.eq('status', statusFilter);
       }
@@ -442,13 +440,13 @@ export function RawPostsPage() {
     });
 
     queryClient.setQueriesData<{ rows: RawPost[]; total: number }>(
-      { queryKey: ['raw_posts_list'] },
+      { queryKey: ['raw_posts_list', activeSection] },
       (old) => {
         if (!old) return old;
         const idSet = new Set(ids);
         const updatedRows = old.rows
           .map((r) => (idSet.has(r.id) ? { ...r, section: targetSection } : r))
-          .filter((r) => activeSection === 'All Posts' || r.section === activeSection);
+          .filter((r) => r.section === activeSection);
         return { ...old, rows: updatedRows };
       },
     );
@@ -713,24 +711,26 @@ export function RawPostsPage() {
 
     if (outcomeById.size > 0) {
       queryClient.setQueriesData<{ rows: RawPost[]; total: number | null }>(
-        { queryKey: ['raw_posts_list'] },
+        { queryKey: ['raw_posts_list', activeSection] },
         (old) =>
           old
             ? {
                 ...old,
-                rows: old.rows.map((r) => {
-                  const upd = outcomeById.get(r.id);
-                  return upd
-                    ? {
-                        ...r,
-                        phone_lookup_status: upd.phone_lookup_status,
-                        phone_lookup_results: upd.phone_lookup_results,
-                        phone_lookup_at: upd.phone_lookup_at,
-                        phone_lookup_error: upd.phone_lookup_error,
-                        section: upd.section,
-                      }
-                    : r;
-                }),
+                rows: old.rows
+                  .map((r) => {
+                    const upd = outcomeById.get(r.id);
+                    return upd
+                      ? {
+                          ...r,
+                          phone_lookup_status: upd.phone_lookup_status,
+                          phone_lookup_results: upd.phone_lookup_results,
+                          phone_lookup_at: upd.phone_lookup_at,
+                          phone_lookup_error: upd.phone_lookup_error,
+                          section: upd.section,
+                        }
+                      : r;
+                  })
+                  .filter((r) => r.section === activeSection),
               }
             : old,
       );
