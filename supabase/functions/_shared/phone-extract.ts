@@ -29,3 +29,32 @@ export function extractUsPhonesFromText(text: string | null | undefined): Extrac
 
   return out;
 }
+
+const NAME_SUFFIX_RE = /^(?:jr|sr|ii|iii|iv|v|phd|md|dds|esq)$/i;
+
+/**
+ * Returns true when the customer/post name is missing a complete last name
+ * (e.g. single word "Adam" or initial-only last name "Adam D." / "Virginia B.").
+ */
+export function isIncompletePersonName(rawName: string | null | undefined): boolean {
+  if (!rawName) return true;
+  const cleaned = rawName
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+
+  const tokens = cleaned.split(' ').filter(Boolean);
+  while (tokens.length > 1) {
+    const tailLetters = tokens[tokens.length - 1].replace(/[^A-Za-z]/g, '');
+    if (NAME_SUFFIX_RE.test(tailLetters)) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+
+  if (tokens.length < 2) return true;
+  const lastLetters = tokens[tokens.length - 1].replace(/[^A-Za-z]/g, '');
+  return lastLetters.length <= 1;
+}

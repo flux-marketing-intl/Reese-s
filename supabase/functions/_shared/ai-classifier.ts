@@ -1,7 +1,8 @@
-import { extractUsPhonesFromText } from './phone-extract.ts';
+import { extractUsPhonesFromText, isIncompletePersonName } from './phone-extract.ts';
 
 export interface RawPostRow {
   id: number;
+  name?: string | null;
   post_text: string;
   status: string;
   section: string;
@@ -280,10 +281,21 @@ export async function runAiClassificationEngine(
     if (!claimedPosts.length) {
       return { analyzed: 0, yes: 0, no: 0, skipped: 0, alreadyClaimed: 0, failedBatches: 0, model, noPending: true };
     }
+    const { data: nameRows, error: ne } = await db
+      .from('raw_posts')
+      .select('id, name')
+      .in('id', claimedPosts.map((p) => p.id));
+    if (!ne && Array.isArray(nameRows)) {
+      const nameById = new Map<number, string>();
+      for (const nr of nameRows as Array<{ id: number; name: string | null }>) {
+        nameById.set(Number(nr.id), nr.name ?? '');
+      }
+      claimedPosts = claimedPosts.map((p) => ({ ...p, name: nameById.get(p.id) ?? '' }));
+    }
   } else {
     const { data: posts, error: pe } = await db
       .from('raw_posts')
-      .select('id, post_text, status, section, duplicate_detected')
+      .select('id, name, post_text, status, section, duplicate_detected')
       .in('id', opts.postIds ?? []);
     if (pe) throw new Error(pe.message);
     const eligible: RawPostRow[] = [];
@@ -350,7 +362,8 @@ export async function runAiClassificationEngine(
           if (!post) throw new Error('Invalid batch index in AI output: ' + r.id);
           if (r.lead === 'yes') {
             const hasPhoneInText = extractUsPhonesFromText(post.post_text).length > 0;
-            if (!hasPhoneInText && post.section === 'All Posts') {
+            const incompleteName = isIncompletePersonName(post.name);
+            if (!hasPhoneInText && incompleteName && post.section === 'All Posts') {
               yMoveNoNumberIds.push(post.id);
             } else {
               yWithPhoneOrMovedIds.push(post.id);
@@ -375,7 +388,7 @@ export async function runAiClassificationEngine(
               status: 'Qualified',
               ai_classified_at: now,
               section: 'Number Not Found',
-              section_changed_by_name: 'System (AI · no phone in post)',
+              section_changed_by_name: 'System (AI · incomplete name, no phone)',
             })
             .in('id', yMoveNoNumberIds);
           if (e) throw new Error(e.message);
