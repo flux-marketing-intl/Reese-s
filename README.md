@@ -57,7 +57,7 @@ Edge functions live in `supabase/functions/`:
 - `ingest-raw-post`: Chrome extension ingestion endpoint authenticated via `x-api-key` header. Idempotent on `post_link` and computes `included_keyword` server-side when omitted. (`verify_jwt: false`)
 - `classify-raw-posts`: Batched (10 per request, max 50 per run) OpenAI classification supporting both explicit `postIds` and atomic `mode: 'next_pending'` selection/claiming, with strict JSON schema validation and per-batch persistence. (`verify_jwt: true`)
 - `classify-raw-posts-auto`: Server-side scheduled AI classification worker invoked by `pg_cron` + `pg_net` and authenticated solely via `x-cron-secret` checked in constant time against Vault (`ai_cron_secret`), with overlap protection, `ai_auto_runs` ledger + stale run detection, and a 5-failure circuit breaker. (`verify_jwt: false`)
-- `apify-phone-lookup`: Looks up Wireless phone numbers and last-reported dates for `Qualified` raw posts via Apify (`clearpath/truepeoplesearch-scraper` by default, overrideable via `APIFY_ACTOR_ID`) using `APIFY_TOKEN`, moving 0-match posts automatically to `Number Not Found`. (`verify_jwt: true`)
+- `apify-phone-lookup`: Looks up Wireless phone numbers and last-reported dates for `Qualified` raw posts via Apify (`scrapeunblocker/truepeoplesearch-scraper` by default, overrideable via `APIFY_ACTOR_ID`) using `APIFY_TOKEN`. (`verify_jwt: true`)
 
 Deploy all functions:
 
@@ -84,8 +84,8 @@ Set required Edge Function secrets:
 supabase secrets set OPENAI_API_KEY=sk-...
 supabase secrets set APIFY_TOKEN=apify_api_...
 supabase secrets set ALLOWED_ORIGINS=https://your-app.vercel.app
-# Optional: override actor slug (defaults to clearpath~truepeoplesearch-scraper)
-# supabase secrets set APIFY_ACTOR_ID=memo23/truepeoplesearch-people-search-scraper
+# Optional: override actor slug (defaults to scrapeunblocker~truepeoplesearch-scraper)
+# supabase secrets set APIFY_ACTOR_ID=clearpath~truepeoplesearch-scraper
 # Optional: restrict Chrome extension IDs allowed to call ingest-raw-post via CORS
 # supabase secrets set ALLOWED_EXTENSION_IDS=abcdefghijklmnopqrstuvwxyzabcdef
 ```

@@ -1,5 +1,26 @@
-export const DEFAULT_APIFY_ACTOR_ID = 'clearpath~truepeoplesearch-scraper';
+export const DEFAULT_APIFY_ACTOR_ID = 'scrapeunblocker~truepeoplesearch-scraper';
 export const MAX_POST_IDS_PER_LOOKUP = 25;
+
+export function buildActorRunInput(actorSlug: string, query: string): Record<string, unknown> {
+  if (actorSlug.startsWith('clearpath~')) {
+    return {
+      names: [query],
+      maxItems: 5,
+      maxResultsPerSearch: 5,
+      wirelessOnly: true,
+      onlyWithContacts: true,
+      includeEmails: false,
+      includeProfileDetails: true,
+      fillMissingContacts: true,
+    };
+  }
+  // scrapeunblocker~truepeoplesearch-scraper and compatible actors
+  return {
+    names: [query],
+    maxResultsPerSearch: 3,
+    includeDetails: true,
+  };
+}
 
 export interface RawPostWirelessPhone {
   number: string;
@@ -260,11 +281,18 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
     }
 
     const phoneMap = new Map<string, RawPostWirelessPhone>();
-    const rawDetails = Array.isArray(item.phoneDetails) ? item.phoneDetails : [];
+    const rawPhoneDetails = Array.isArray(item.phoneDetails) ? item.phoneDetails : [];
+    const rawPhonesArray = Array.isArray(item.phones) ? item.phones : [];
+    const objectPhoneDetails = [
+      ...rawPhoneDetails.filter(
+        (v): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v),
+      ),
+      ...rawPhonesArray.filter(
+        (v): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v),
+      ),
+    ];
 
-    for (const rawDetail of rawDetails) {
-      if (!rawDetail || typeof rawDetail !== 'object' || Array.isArray(rawDetail)) continue;
-      const det = rawDetail as Record<string, unknown>;
+    for (const det of objectPhoneDetails) {
       const typeStr = typeof det.type === 'string'
         ? det.type.trim()
         : typeof det.phoneType === 'string'
@@ -287,7 +315,7 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
         type: typeStr || 'Wireless',
         carrier: typeof det.carrier === 'string' ? det.carrier.trim() : '',
         lastReported: lastReportedRaw,
-        isPrimary: det.isPrimary === true,
+        isPrimary: det.isPrimary === true || det.primary === true,
         isInactive: det.isInactive === true,
       };
 
@@ -295,8 +323,8 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
       phoneMap.set(formatted.e164, prev ? pickBetterPhone(prev, entry) : entry);
     }
 
-    if (rawDetails.length === 0 && Array.isArray(item.phones)) {
-      for (const rawPhone of item.phones) {
+    if (objectPhoneDetails.length === 0 && rawPhonesArray.length > 0) {
+      for (const rawPhone of rawPhonesArray) {
         const formatted = formatUsPhone(rawPhone);
         if (!formatted) continue;
         totalPhonesAcrossItems++;
@@ -324,26 +352,37 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
         ? (item.currentAddress as Record<string, unknown>)
         : null;
 
+    const cityStateFromItem = [item.city, item.state]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(', ');
+
     const livesInRaw =
-      typeof item.livesIn === 'string' && item.livesIn.trim()
-        ? item.livesIn.trim()
-        : currentAddr
-          ? [currentAddr.addressLocality ?? currentAddr.city, currentAddr.addressRegion ?? currentAddr.state]
-              .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-              .join(', ')
-          : '';
+      (typeof item.livesIn === 'string' && item.livesIn.trim()) ||
+      (currentAddr
+        ? [currentAddr.addressLocality ?? currentAddr.city, currentAddr.addressRegion ?? currentAddr.state]
+            .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+            .join(', ')
+        : '') ||
+      cityStateFromItem ||
+      (typeof item.location === 'string' && item.location.trim()) ||
+      '';
 
     const fullName =
       (typeof item.fullName === 'string' && item.fullName.trim()) ||
       (typeof item.name === 'string' && item.name.trim()) ||
       'Unknown';
 
+    const profileUrlRaw =
+      (typeof item.profileUrl === 'string' && item.profileUrl.trim()) ||
+      (typeof item.url === 'string' && item.url.trim()) ||
+      null;
+
     candidates.push({
       personId: typeof item.personId === 'string' ? item.personId.trim() : '',
       fullName,
       age: typeof item.age === 'number' && Number.isFinite(item.age) ? item.age : null,
       livesIn: livesInRaw,
-      profileUrl: typeof item.profileUrl === 'string' && item.profileUrl.trim() ? item.profileUrl.trim() : null,
+      profileUrl: profileUrlRaw,
       matchConfidence:
         typeof item.matchConfidence === 'number' && Number.isFinite(item.matchConfidence)
           ? item.matchConfidence
@@ -355,7 +394,7 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
 
   if (sawFreePlanNote && totalPhonesAcrossItems === 0) {
     throw new ApifyPlanError(
-      'This Apify actor requires a paid Apify plan to return phone numbers. Switch APIFY_ACTOR_ID to clearpath~truepeoplesearch-scraper (default) or upgrade your Apify plan.',
+      'This Apify actor requires a paid Apify plan to return phone numbers. Switch APIFY_ACTOR_ID to scrapeunblocker~truepeoplesearch-scraper (default) or upgrade your Apify plan.',
     );
   }
 

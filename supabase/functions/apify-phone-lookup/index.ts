@@ -8,6 +8,7 @@ import {
 import {
   ApifyPlanError,
   MAX_POST_IDS_PER_LOOKUP,
+  buildActorRunInput,
   buildTruePeopleSearchQuery,
   normalizeActorSlug,
   parseApifyPersonResults,
@@ -72,16 +73,7 @@ async function runSingleApifyLookup(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apifyToken}`,
     },
-    body: JSON.stringify({
-      names: [query],
-      maxItems: 5,
-      maxResultsPerSearch: 5,
-      wirelessOnly: true,
-      onlyWithContacts: true,
-      includeEmails: false,
-      includeProfileDetails: true,
-      fillMissingContacts: true,
-    }),
+    body: JSON.stringify(buildActorRunInput(actorSlug, query)),
   });
 
   if (!runResponse.ok) {
@@ -111,9 +103,22 @@ async function runSingleApifyLookup(
     };
   } | null;
 
-  const run = runEnvelope?.data;
+  let run = runEnvelope?.data;
   const runId = run?.id ?? 'unknown';
-  const runStatus = run?.status ?? 'UNKNOWN';
+  let runStatus = run?.status ?? 'UNKNOWN';
+
+  // scrapeunblocker on Apify Free Plan loads ~3 pages/min, so poll if still running past 90s.
+  for (let poll = 0; poll < 2 && runId !== 'unknown' && (runStatus === 'RUNNING' || runStatus === 'READY'); poll++) {
+    const pollResp = await fetch(`https://api.apify.com/v2/actor-runs/${runId}?waitForFinish=60`, {
+      headers: { Authorization: `Bearer ${apifyToken}` },
+    });
+    if (!pollResp.ok) break;
+    const pollEnv = (await pollResp.json().catch(() => null)) as typeof runEnvelope;
+    if (!pollEnv?.data) break;
+    run = pollEnv.data;
+    runStatus = run.status ?? runStatus;
+  }
+
   const statusMsg = typeof run?.statusMessage === 'string' ? run.statusMessage.trim() : '';
   const datasetId = run?.defaultDatasetId ?? '';
 
@@ -342,7 +347,7 @@ Deno.serve(async (req: Request) => {
   let fatalError: string | null = null;
   const outcomes: LookupOutcome[] = [];
 
-  const CONCURRENCY = 3;
+  const CONCURRENCY = actorSlug.startsWith('scrapeunblocker~') ? 1 : 3;
   for (let i = 0; i < queue.length; i += CONCURRENCY) {
     if (fatalError) break;
     const batch = queue.slice(i, i + CONCURRENCY);

@@ -1,6 +1,7 @@
 import {
   ApifyPlanError,
   DEFAULT_APIFY_ACTOR_ID,
+  buildActorRunInput,
   buildTruePeopleSearchQuery,
   cleanPersonName,
   extractUsLocation,
@@ -21,17 +22,21 @@ function assertEqual<T>(actual: T, expected: T, msg: string): void {
 }
 
 Deno.test('normalizeActorSlug formats actor slugs cleanly', () => {
-  assertEqual(normalizeActorSlug(undefined), DEFAULT_APIFY_ACTOR_ID, 'defaults to clearpath');
+  assertEqual(normalizeActorSlug(undefined), DEFAULT_APIFY_ACTOR_ID, 'defaults to scrapeunblocker');
   assertEqual(
     normalizeActorSlug('memo23/truepeoplesearch-people-search-scraper'),
     'memo23~truepeoplesearch-people-search-scraper',
     'normalizes slash to tilde',
   );
   assertEqual(
-    normalizeActorSlug('clearpath~truepeoplesearch-scraper'),
-    'clearpath~truepeoplesearch-scraper',
+    normalizeActorSlug('scrapeunblocker~truepeoplesearch-scraper'),
+    'scrapeunblocker~truepeoplesearch-scraper',
     'keeps tilde form',
   );
+
+  const suInput = buildActorRunInput('scrapeunblocker~truepeoplesearch-scraper', 'Jane Doe, Springfield, MO');
+  assertEqual(suInput.maxResultsPerSearch, 3, 'scrapeunblocker requests up to 3 profiles');
+  assertEqual(suInput.includeDetails, true, 'scrapeunblocker enables full details');
 });
 
 Deno.test('extractUsLocation and buildTruePeopleSearchQuery ignore relative times and require state/ZIP', () => {
@@ -133,4 +138,44 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
   assertEqual(datasetErrThrown, true, 'dataset error item throws instead of returning empty not_found');
 
   assertEqual(cleanPersonName('Jane Doe (Springfield)'), 'Jane Doe', 'strips parenthetical noise');
+
+  const scrapeUnblockerParsed = parseApifyPersonResults([
+    {
+      personId: 'p2',
+      url: 'https://www.truepeoplesearch.com/find/person/p2',
+      name: 'Reggie Geiger',
+      age: 49,
+      city: 'Hayden',
+      state: 'ID',
+      phones: [
+        {
+          number: '(208) 555-0199',
+          e164: '+12085550199',
+          type: 'Landline',
+          primary: false,
+          lastReported: 'Sep 2023',
+          carrier: 'Frontier',
+        },
+        {
+          number: '(208) 555-0144',
+          e164: '+12085550144',
+          type: 'Wireless',
+          primary: true,
+          lastReported: 'Oct 2026',
+          carrier: 'Verizon',
+        },
+      ],
+    },
+  ]);
+
+  assertEqual(scrapeUnblockerParsed.length, 1, 'parses scrapeunblocker person record');
+  assertEqual(scrapeUnblockerParsed[0].livesIn, 'Hayden, ID', 'builds livesIn from city and state');
+  assertEqual(
+    scrapeUnblockerParsed[0].profileUrl,
+    'https://www.truepeoplesearch.com/find/person/p2',
+    'maps url field to profileUrl',
+  );
+  assertEqual(scrapeUnblockerParsed[0].phones.length, 1, 'filters out landline in scrapeunblocker output');
+  assertEqual(scrapeUnblockerParsed[0].phones[0].isPrimary, true, 'maps primary flag from scrapeunblocker');
+  assertEqual(scrapeUnblockerParsed[0].phones[0].number, '(208) 555-0144', 'formats scrapeunblocker wireless phone');
 });
