@@ -157,9 +157,43 @@ async function runSingleApifyLookup(
   const candidates = parseApifyPersonResults(datasetItems);
   const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
 
+  let logTail = '';
+  if (wirelessCount === 0 && runId !== 'unknown') {
+    try {
+      const logResp = await fetch(`https://api.apify.com/v2/logs/${runId}`, {
+        headers: { Authorization: `Bearer ${apifyToken}` },
+      });
+      if (logResp.ok) {
+        const rawLog = await logResp.text();
+        logTail = rawLog
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-15)
+          .join(' | ')
+          .slice(0, 1200);
+      }
+    } catch {
+      // Ignore log fetch failures
+    }
+  }
+
   console.info(
-    `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} rawItems=${itemCount} candidates=${candidates.length} wireless=${wirelessCount} usageUsd=${run?.usageTotalUsd ?? 'na'} durationMs=${Date.now() - startedMs} firstKeys=${firstKeys}`,
+    `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} rawItems=${itemCount} candidates=${candidates.length} wireless=${wirelessCount} usageUsd=${run?.usageTotalUsd ?? 'na'} durationMs=${Date.now() - startedMs} firstKeys=${firstKeys} logTail=${JSON.stringify(logTail)}`,
   );
+
+  if (wirelessCount === 0 && logTail) {
+    const errMatch = logTail.match(
+      /(?:^|\|\s*)(?:[0-9TZ:.\-]+\s+)?(?:ERROR|BLOCKED|FAIL(?:ED)?)[^|]{0,220}|(?:spending\s+limit|usage\s+limit|monthly\s+limit|insufficient\s+balance|free\s*plan\s*limit|quota\s+exceeded|http\s*40[123]|http\s*429|captcha|cloudflare|datadome|proxy\s*error|unauthorized)[^|]{0,180}/i,
+    );
+    if (errMatch) {
+      const reason = errMatch[0].replace(/^\|\s*/, '').trim();
+      if (/spending|usage|monthly|free\s*plan|balance|limit|quota|402|payment|upgrade/i.test(reason)) {
+        throw new ApifyPlanError(`Apify actor reported: ${reason}`);
+      }
+      throw new Error(`Apify actor reported: ${reason}`);
+    }
+  }
 
   return candidates;
 }
