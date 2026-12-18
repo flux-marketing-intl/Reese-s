@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { extractUsPhonesFromText } from '../_shared/phone-extract.ts';
 import {
   enforceRateLimit,
   getClientIpKey,
@@ -30,6 +31,7 @@ interface RawPostLookupRow {
   name: string;
   area: string;
   account_area: string;
+  post_text: string;
   status: string;
   section: string;
   duplicate_detected: boolean;
@@ -257,7 +259,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: postRows, error: fetchErr } = await db
     .from('raw_posts')
-    .select('id, name, area, account_area, status, section, duplicate_detected')
+    .select('id, name, area, account_area, post_text, status, section, duplicate_detected')
     .in('id', postIds);
 
   if (fetchErr) {
@@ -353,7 +355,8 @@ Deno.serve(async (req: Request) => {
               wirelessCount,
             });
           } else {
-            const shouldMove = row.section !== 'Number Not Found';
+            const hasPhoneInText = extractUsPhonesFromText(row.post_text).length > 0;
+            const shouldMove = row.section !== 'Number Not Found' && !hasPhoneInText;
             if (shouldMove) movedNotFound++;
 
             await db
@@ -382,7 +385,7 @@ Deno.serve(async (req: Request) => {
               phone_lookup_results: [],
               phone_lookup_at: nowIso,
               phone_lookup_error: null,
-              section: 'Number Not Found',
+              section: shouldMove ? 'Number Not Found' : row.section,
               movedToNotFound: shouldMove,
               wirelessCount: 0,
             });

@@ -21,7 +21,13 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { formatDateTime, formatRelativeTime, formatShortUrl, getViewerTimeZone } from '../lib/format';
+import {
+  extractUsPhonesFromText,
+  formatDateTime,
+  formatRelativeTime,
+  formatShortUrl,
+  getViewerTimeZone,
+} from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
@@ -650,6 +656,8 @@ export function RawPostsPage() {
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
     void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+    void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
   };
 
@@ -810,12 +818,30 @@ export function RawPostsPage() {
             (sum, c) => sum + c.phones.length,
             0,
           );
+          const textPhones =
+            row.original.status === 'Qualified'
+              ? extractUsPhonesFromText(row.original.post_text)
+              : [];
           return (
             <div className="flex items-center justify-between gap-1.5 min-w-0">
               <span className="font-medium text-[var(--text)] truncate">
                 {row.original.name || '—'}
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
+                {textPhones.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConvertInitialPhone(textPhones[0].number);
+                      setConvertPost(row.original);
+                    }}
+                    title={`${textPhones.length} phone number${textPhones.length === 1 ? '' : 's'} in post text: ${textPhones.map((p) => p.number).join(', ')}`}
+                    className="font-mono-tabular text-[11px] font-semibold text-[var(--status-ochre)] hover:underline cursor-pointer"
+                  >
+                    #{textPhones.length}
+                  </button>
+                )}
                 {row.original.phone_lookup_status === 'found' && wirelessTotal > 0 && (
                   <span
                     title={`${wirelessTotal} wireless number${wirelessTotal === 1 ? '' : 's'} found`}
@@ -1590,6 +1616,25 @@ export function RawPostsPage() {
                   <span className="font-medium text-[13px] text-[var(--text)] truncate">
                     {post.name || 'Unnamed'}
                   </span>
+                  {post.status === 'Qualified' &&
+                    (() => {
+                      const textPhones = extractUsPhonesFromText(post.post_text);
+                      if (textPhones.length === 0) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConvertInitialPhone(textPhones[0].number);
+                            setConvertPost(post);
+                          }}
+                          title={`${textPhones.length} phone number${textPhones.length === 1 ? '' : 's'} in post text: ${textPhones.map((p) => p.number).join(', ')}`}
+                          className="shrink-0 font-mono-tabular text-[11px] font-semibold text-[var(--status-ochre)] px-1 py-0.5 cursor-pointer"
+                        >
+                          #{textPhones.length}
+                        </button>
+                      );
+                    })()}
                   {post.duplicate_detected && (
                     <button
                       type="button"
@@ -1749,6 +1794,56 @@ export function RawPostsPage() {
                 </select>
               </div>
             </div>
+
+            {/* Phone in Post Text */}
+            {(() => {
+              const drawerTextPhones = extractUsPhonesFromText(drawerPost.post_text);
+              if (drawerTextPhones.length === 0) return null;
+              return (
+                <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--muted)]">
+                      Phone in Post Text
+                    </span>
+                    <span className="font-mono-tabular text-[11px] font-semibold text-[var(--status-ochre)]">
+                      #{drawerTextPhones.length}
+                    </span>
+                  </div>
+                  <ul className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] divide-y divide-[var(--hairline)] px-2.5">
+                    {drawerTextPhones.map((ph) => (
+                      <li
+                        key={ph.e164}
+                        className="flex items-center justify-between gap-2 py-1.5"
+                      >
+                        <span className="font-mono-tabular text-[12.5px] font-medium text-[var(--text)]">
+                          {ph.number}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Copy ${ph.number}`}
+                            onClick={() => void copyText(ph.number, 'Phone number')}
+                            className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            <Copy size={12} strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConvertInitialPhone(ph.number);
+                              setConvertPost(drawerPost);
+                            }}
+                            className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })()}
 
             {/* Wireless Phones (TruePeopleSearch / Apify) */}
             <div className="border-t border-[var(--hairline)] pt-3 space-y-2">

@@ -1,3 +1,5 @@
+import { extractUsPhonesFromText } from './phone-extract.ts';
+
 export interface RawPostRow {
   id: number;
   post_text: string;
@@ -340,21 +342,42 @@ export async function runAiClassificationEngine(
       const batch = claimedPosts.slice(i, i + 10);
       try {
         const res = await callOpenAiBatch(openAiKey, sysPrompt, batch);
-        const yIds: number[] = [];
+        const yWithPhoneOrMovedIds: number[] = [];
+        const yMoveNoNumberIds: number[] = [];
         const nIds: number[] = [];
         for (const r of res) {
           const post = batch[Number(r.id) - 1];
           if (!post) throw new Error('Invalid batch index in AI output: ' + r.id);
-          if (r.lead === 'yes') yIds.push(post.id);
-          else nIds.push(post.id);
+          if (r.lead === 'yes') {
+            const hasPhoneInText = extractUsPhonesFromText(post.post_text).length > 0;
+            if (!hasPhoneInText && post.section === 'All Posts') {
+              yMoveNoNumberIds.push(post.id);
+            } else {
+              yWithPhoneOrMovedIds.push(post.id);
+            }
+          } else {
+            nIds.push(post.id);
+          }
         }
 
         const now = new Date().toISOString();
-        if (yIds.length) {
+        if (yWithPhoneOrMovedIds.length) {
           const { error: e } = await db
             .from('raw_posts')
             .update({ status: 'Qualified', ai_classified_at: now })
-            .in('id', yIds);
+            .in('id', yWithPhoneOrMovedIds);
+          if (e) throw new Error(e.message);
+        }
+        if (yMoveNoNumberIds.length) {
+          const { error: e } = await db
+            .from('raw_posts')
+            .update({
+              status: 'Qualified',
+              ai_classified_at: now,
+              section: 'Number Not Found',
+              section_changed_by_name: 'System (AI · no phone in post)',
+            })
+            .in('id', yMoveNoNumberIds);
           if (e) throw new Error(e.message);
         }
         if (nIds.length) {
@@ -366,7 +389,7 @@ export async function runAiClassificationEngine(
         }
         await releaseClaims(db, batch.map((p) => p.id), opts.claimedBy, opts.claimSource);
         analyzed += res.length;
-        yes += yIds.length;
+        yes += yWithPhoneOrMovedIds.length + yMoveNoNumberIds.length;
         no += nIds.length;
       } catch (e) {
         failedBatches++;

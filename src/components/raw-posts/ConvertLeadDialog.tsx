@@ -2,17 +2,12 @@ import { useEffect, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Phone, Plus, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatUsPhoneInput, normalizePhone } from '../../lib/format';
+import { extractUsPhonesFromText, formatUsPhoneInput, normalizePhone } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { InitialLead, RawPost, RawPostWirelessPhone } from '../../types/database';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
-
-function extractPhoneFromText(text: string): string {
-  const match = text.match(/(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-  return match ? formatUsPhoneInput(match[0].trim()) : '';
-}
 
 interface ConvertLeadDialogProps {
   post: RawPost | null;
@@ -55,12 +50,17 @@ export function ConvertLeadDialog({
   useEffect(() => {
     if (open && post) {
       setCustName(post.name || '');
-      const fromText = extractPhoneFromText(post.post_text || '');
+      const textPhones = extractUsPhonesFromText(post.post_text || '');
       const firstActiveWireless = (post.phone_lookup_results ?? [])
         .flatMap((c) => c.phones)
         .find((ph) => !ph.isInactive)?.number;
-      setPhoneNumber(initialPhone || fromText || firstActiveWireless || '');
-      setExtraPhones([]);
+      const primary = initialPhone || textPhones[0]?.number || firstActiveWireless || '';
+      const primaryNorm = normalizePhone(primary);
+      const extraFromText = textPhones
+        .map((ph) => ph.number)
+        .filter((num) => normalizePhone(num) !== primaryNorm);
+      setPhoneNumber(primary);
+      setExtraPhones(extraFromText);
       setArea(post.area || post.account_area || '');
       setService(post.included_keyword || '');
       setPostText(post.post_text || '');
@@ -287,6 +287,57 @@ export function ConvertLeadDialog({
                   </div>
                 </div>
               )}
+
+              {post &&
+                (() => {
+                  const textPhones = extractUsPhonesFromText(post.post_text || '');
+                  if (textPhones.length === 0) return null;
+                  return (
+                    <div className="mt-2 rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2 text-[12px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[var(--muted)]">
+                          Phone in Post Text
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-semibold text-[var(--status-ochre)]">
+                          #{textPhones.length}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {textPhones.map((ph) => {
+                          const isSelectedPrimary =
+                            normalizePhone(phoneNumber) === normalizePhone(ph.number);
+                          const isSelectedExtra = extraPhones.some(
+                            (ep) => normalizePhone(ep) === normalizePhone(ph.number),
+                          );
+                          return (
+                            <button
+                              key={ph.e164}
+                              type="button"
+                              onClick={() => {
+                                const currentNorm = normalizePhone(phoneNumber);
+                                const nextNorm = normalizePhone(ph.number);
+                                if (!currentNorm || currentNorm === nextNorm) {
+                                  setPhoneNumber(ph.number);
+                                  return;
+                                }
+                                if (!extraPhones.some((ep) => normalizePhone(ep) === nextNorm)) {
+                                  setExtraPhones((prev) => [...prev, ph.number]);
+                                }
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-1 font-mono-tabular text-[12px] transition-ui cursor-pointer ${
+                                isSelectedPrimary || isSelectedExtra
+                                  ? 'border-[var(--status-ochre)] bg-[var(--status-ochre)]/10 text-[var(--text)] font-medium'
+                                  : 'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                            >
+                              {ph.number}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {post && (post.status === 'Qualified' || (post.phone_lookup_results?.length ?? 0) > 0) && (
                 <div className="mt-2 rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2 text-[12px]">
