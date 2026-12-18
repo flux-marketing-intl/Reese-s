@@ -697,6 +697,7 @@ export function RawPostsPage() {
       ok?: boolean;
       checked?: number;
       found?: number;
+      notFound?: number;
       movedNotFound?: number;
       skippedNotQualified?: number;
       skippedNoLocation?: number;
@@ -785,10 +786,11 @@ export function RawPostsPage() {
     } else if ((res.checked ?? 0) === 0 && res.message) {
       toast(res.message);
     } else {
+      const notFoundCount = res.notFound ?? res.movedNotFound ?? 0;
       const parts = [
         `Checked ${res.checked ?? 0}`,
         `${res.found ?? 0} with wireless`,
-        `${res.movedNotFound ?? 0} moved to Number Not Found`,
+        `${notFoundCount} not found`,
       ];
       if (res.skippedNotQualified) parts.push(`${res.skippedNotQualified} not Qualified`);
       if (res.skippedNoLocation) parts.push(`${res.skippedNoLocation} missing US state/ZIP`);

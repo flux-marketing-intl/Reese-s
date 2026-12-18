@@ -1,6 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { extractUsPhonesFromText } from '../_shared/phone-extract.ts';
 import {
   enforceRateLimit,
   getClientIpKey,
@@ -31,7 +30,6 @@ interface RawPostLookupRow {
   name: string;
   area: string;
   account_area: string;
-  post_text: string;
   status: string;
   section: string;
   duplicate_detected: boolean;
@@ -187,7 +185,6 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
   const apifyToken = (Deno.env.get('APIFY_TOKEN') ?? '').trim();
   const actorSlug = normalizeActorSlug(Deno.env.get('APIFY_ACTOR_ID'));
 
@@ -259,20 +256,12 @@ Deno.serve(async (req: Request) => {
 
   const { data: postRows, error: fetchErr } = await db
     .from('raw_posts')
-    .select('id, name, area, account_area, post_text, status, section, duplicate_detected')
+    .select('id, name, area, account_area, status, section, duplicate_detected')
     .in('id', postIds);
 
   if (fetchErr) {
     return json({ error: fetchErr.message }, 500);
   }
-
-  // Use caller-scoped client when moving sections so triggers stamp section_changed_by accurately.
-  const userDb = anonKey
-    ? createClient(supabaseUrl, anonKey, {
-        global: { headers: { Authorization: authHeader } },
-        auth: { autoRefreshToken: false, persistSession: false },
-      })
-    : db;
 
   const rowMap = new Map((postRows ?? []).map((r) => [r.id as number, r as RawPostLookupRow]));
 
@@ -300,6 +289,7 @@ Deno.serve(async (req: Request) => {
       actor: actorSlug,
       checked: 0,
       found: 0,
+      notFound: 0,
       movedNotFound: 0,
       skippedNotQualified,
       skippedNoLocation,
@@ -313,7 +303,7 @@ Deno.serve(async (req: Request) => {
   }
 
   let found = 0;
-  let movedNotFound = 0;
+  let notFound = 0;
   let errors = 0;
   let fatalError: string | null = null;
   const outcomes: LookupOutcome[] = [];
@@ -355,9 +345,7 @@ Deno.serve(async (req: Request) => {
               wirelessCount,
             });
           } else {
-            const hasPhoneInText = extractUsPhonesFromText(row.post_text).length > 0;
-            const shouldMove = row.section !== 'Number Not Found' && !hasPhoneInText;
-            if (shouldMove) movedNotFound++;
+            notFound++;
 
             await db
               .from('raw_posts')
@@ -369,24 +357,14 @@ Deno.serve(async (req: Request) => {
               })
               .eq('id', row.id);
 
-            if (shouldMove) {
-              const { error: moveErr } = await userDb
-                .from('raw_posts')
-                .update({ section: 'Number Not Found' })
-                .eq('id', row.id);
-              if (moveErr) {
-                await db.from('raw_posts').update({ section: 'Number Not Found' }).eq('id', row.id);
-              }
-            }
-
             outcomes.push({
               id: row.id,
               phone_lookup_status: 'not_found',
               phone_lookup_results: [],
               phone_lookup_at: nowIso,
               phone_lookup_error: null,
-              section: shouldMove ? 'Number Not Found' : row.section,
-              movedToNotFound: shouldMove,
+              section: row.section,
+              movedToNotFound: false,
               wirelessCount: 0,
             });
           }
@@ -436,7 +414,8 @@ Deno.serve(async (req: Request) => {
       requested: postIds.length,
       checked: outcomes.length,
       found,
-      moved_not_found: movedNotFound,
+      not_found: notFound,
+      moved_not_found: 0,
       skipped_not_qualified: skippedNotQualified,
       skipped_no_location: skippedNoLocation,
       errors,
@@ -448,11 +427,12 @@ Deno.serve(async (req: Request) => {
     actor: actorSlug,
     checked: outcomes.length,
     found,
-    movedNotFound,
+    notFound,
+    movedNotFound: 0,
     skippedNotQualified,
     skippedNoLocation,
     errors,
-    error: fatalError ?? (errors > 0 && found === 0 && movedNotFound === 0 ? outcomes[0]?.phone_lookup_error : undefined),
+    error: fatalError ?? (errors > 0 && found === 0 && notFound === 0 ? outcomes[0]?.phone_lookup_error : undefined),
     results: outcomes,
   });
 });

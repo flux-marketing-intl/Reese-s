@@ -87,10 +87,6 @@ export function ConvertLeadDialog({
     if (!post || !onLookupPhones || lookingUpPhones) return;
     const updated = await onLookupPhones(post);
     if (!updated) return;
-    if (updated.phone_lookup_status === 'not_found') {
-      onOpenChange(false);
-      return;
-    }
     const firstActive = (updated.phone_lookup_results ?? [])
       .flatMap((c) => c.phones)
       .find((ph) => !ph.isInactive)?.number;
