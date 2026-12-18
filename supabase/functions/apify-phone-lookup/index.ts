@@ -184,11 +184,11 @@ async function runSingleApifyLookup(
 
   if (wirelessCount === 0 && logTail) {
     const errMatch = logTail.match(
-      /(?:^|\|\s*)(?:[0-9TZ:.\-]+\s+)?(?:ERROR|BLOCKED|FAIL(?:ED)?)[^|]{0,220}|(?:spending\s+limit|usage\s+limit|monthly\s+limit|insufficient\s+balance|free\s*plan\s*limit|quota\s+exceeded|http\s*40[123]|http\s*429|captcha|cloudflare|datadome|proxy\s*error|unauthorized)[^|]{0,180}/i,
+      /(?:^|\|\s*)(?:[0-9TZ:.\-]+\s+)?(?:ERROR|BLOCKED|FAIL(?:ED)?)[^|]{0,220}|(?:free\s+usage[^|]{0,80}used\s+up|add\s+a\s+paid\s+plan|paid\s+plan\s+to\s+continue|trial[^|]{0,60}(?:expired|ended|limit|used\s+up)|subscription\s+required|upgrade\s+(?:your\s+)?plan|spending\s+limit|usage\s+limit|monthly\s+limit|insufficient\s+balance|free\s*plan\s*limit|quota\s+exceeded|http\s*40[123]|http\s*429|captcha|cloudflare|datadome|proxy\s*error|unauthorized)[^|]{0,180}/i,
     );
     if (errMatch) {
       const reason = errMatch[0].replace(/^\|\s*/, '').trim();
-      if (/spending|usage|monthly|free\s*plan|balance|limit|quota|402|payment|upgrade/i.test(reason)) {
+      if (/free\s+usage|used\s+up|paid\s+plan|trial|subscription|spending|usage|monthly|free\s*plan|balance|limit|quota|402|payment|upgrade/i.test(reason)) {
         throw new ApifyPlanError(`Apify actor reported: ${reason}`);
       }
       throw new Error(`Apify actor reported: ${reason}`);
