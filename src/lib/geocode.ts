@@ -1,4 +1,4 @@
-const US_STATE_NAMES: Record<string, string> = {
+export const US_STATE_NAMES: Record<string, string> = {
   AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
   CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia',
   HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
@@ -11,6 +11,40 @@ const US_STATE_NAMES: Record<string, string> = {
   VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin',
   WY: 'Wyoming', DC: 'District of Columbia',
 };
+
+/**
+ * Extracts a 2-letter US state code from a location label such as "Springfield, MO"
+ * or "Austin, Texas". Checks 2-letter state abbreviations right-to-left first so cities
+ * like "Kansas City, MO" or "Virginia Beach, VA" resolve to the state code rather than
+ * the city name.
+ */
+export function extractUsStateCode(area: string | null | undefined): string | null {
+  const raw = (area ?? '').trim();
+  if (!raw) return null;
+
+  const twoLetterMatches = Array.from(raw.matchAll(/\b([A-Za-z]{2})\b/g));
+  for (let i = twoLetterMatches.length - 1; i >= 0; i--) {
+    const code = twoLetterMatches[i][1].toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(US_STATE_NAMES, code)) {
+      return code;
+    }
+  }
+
+  const lower = raw.toLowerCase();
+  for (const [code, fullName] of Object.entries(US_STATE_NAMES)) {
+    const re = new RegExp(`\\b${fullName}\\b`, 'i');
+    if (re.test(lower)) {
+      return code;
+    }
+  }
+
+  return null;
+}
+
+export function formatUsStateLabel(code: string): string {
+  const full = US_STATE_NAMES[code];
+  return full ? `${code} — ${full}` : code;
+}
 
 interface OpenMeteoResult {
   name?: string;

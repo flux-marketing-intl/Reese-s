@@ -85,7 +85,7 @@ export function BrowserProfilesPage() {
   const [profileView, setProfileView] = useState<ProfileView>('all');
   const [searchInput, setSearchInput] = useState('');
   const [addedDateFilter, setAddedDateFilter] = useState('');
-  const [sorting, setSorting] = useState<SortingState>([{ id: 'created_at', desc: true }]);
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'last_launched_at', desc: false }]);
   const [todayKey, setTodayKey] = useState(pktTodayKey);
 
   const [selectedIds, setSelectedIds] = useState<Set<number | string>>(new Set());
@@ -211,21 +211,30 @@ export function BrowserProfilesPage() {
     });
 
     const sortRule = sorting[0];
-    if (!sortRule) return list;
-    const dir = sortRule.desc ? -1 : 1;
+    const col = sortRule?.id ?? 'last_launched_at';
+    const dir = sortRule ? (sortRule.desc ? -1 : 1) : 1;
 
     return [...list].sort((a, b) => {
-      const col = sortRule.id;
+      // Inactive profiles always stay at the bottom unless explicitly sorting by Status.
+      if (col !== 'is_active' && a.is_active !== b.is_active) {
+        return a.is_active ? -1 : 1;
+      }
       if (col === 'created_at') {
         return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * dir;
       }
       if (col === 'last_launched_at') {
         const ta = a.last_launched_at ? new Date(a.last_launched_at).getTime() : 0;
         const tb = b.last_launched_at ? new Date(b.last_launched_at).getTime() : 0;
-        return (ta - tb) * dir;
+        if (ta !== tb) return (ta - tb) * dir;
+        // Tie-breaker: newest added first
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       }
       if (col === 'is_active') {
-        return (Number(a.is_active) - Number(b.is_active)) * dir;
+        const statusDiff = (Number(a.is_active) - Number(b.is_active)) * dir;
+        if (statusDiff !== 0) return statusDiff;
+        const ta = a.last_launched_at ? new Date(a.last_launched_at).getTime() : 0;
+        const tb = b.last_launched_at ? new Date(b.last_launched_at).getTime() : 0;
+        return ta - tb;
       }
       const getVal = (p: BrowserProfile): string => {
         if (col === 'profile_name') return p.profile_name;
@@ -246,6 +255,10 @@ export function BrowserProfilesPage() {
 
   const handleLaunch = useCallback(
     async (p: BrowserProfile) => {
+      if (!p.is_active) {
+        toast('Inactive profiles cannot be launched. Set status to Active first.', 'error');
+        return;
+      }
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
         const who = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
@@ -266,6 +279,20 @@ export function BrowserProfilesPage() {
           })
           .eq('id', p.id);
 
+        queryClient.setQueryData<BrowserProfile[]>(['browser_profiles_list'], (old) =>
+          old?.map((item) =>
+            item.id === p.id
+              ? {
+                  ...item,
+                  last_launched_at: nowIso,
+                  launched_by_name: who,
+                  launched_by_email: profile?.email ?? user?.email ?? null,
+                  launch_history: nextHistory,
+                }
+              : item,
+          ),
+        );
+
         if (drawerProfile?.id === p.id) {
           setDrawerProfile({
             ...drawerProfile,
@@ -277,6 +304,7 @@ export function BrowserProfilesPage() {
         }
         toast(`Launch sent for ${p.profile_name}`);
         void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
+        void queryClient.invalidateQueries({ queryKey: ['browser_profiles_map'] });
       } catch (err) {
         toast(err instanceof Error ? err.message : 'Failed to launch ixBrowser profile', 'error');
       }
@@ -733,15 +761,20 @@ export function BrowserProfilesPage() {
         size: 155,
         cell: ({ row }) => (
           <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => void handleLaunch(row.original)}
-              title="Launch in ixBrowser"
+            <span
+              className="inline-flex"
+              title={row.original.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
             >
-              <Rocket size={12} strokeWidth={1.5} />
-              <span>Launch</span>
-            </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={!row.original.is_active}
+                onClick={() => void handleLaunch(row.original)}
+              >
+                <Rocket size={12} strokeWidth={1.5} />
+                <span>Launch</span>
+              </Button>
+            </span>
             <button
               type="button"
               aria-label={`Edit ${row.original.profile_name}`}
@@ -1061,17 +1094,23 @@ export function BrowserProfilesPage() {
                     {p.account_area || '—'}
                     {p.group_name ? ` · ${p.group_name}` : ''}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleLaunch(p);
-                    }}
+                  <span
+                    className="inline-flex"
+                    title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
                   >
-                    <Rocket size={12} strokeWidth={1.5} />
-                    <span>Launch</span>
-                  </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={!p.is_active}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleLaunch(p);
+                      }}
+                    >
+                      <Rocket size={12} strokeWidth={1.5} />
+                      <span>Launch</span>
+                    </Button>
+                  </span>
                 </div>
               </div>
             </div>
@@ -1103,10 +1142,20 @@ export function BrowserProfilesPage() {
                 <Pencil size={13} strokeWidth={1.5} />
                 <span>Edit</span>
               </Button>
-              <Button size="sm" variant="primary" onClick={() => void handleLaunch(drawerProfile)}>
-                <Rocket size={13} strokeWidth={1.5} />
-                <span>Launch</span>
-              </Button>
+              <span
+                className="inline-flex"
+                title={drawerProfile.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+              >
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!drawerProfile.is_active}
+                  onClick={() => void handleLaunch(drawerProfile)}
+                >
+                  <Rocket size={13} strokeWidth={1.5} />
+                  <span>Launch</span>
+                </Button>
+              </span>
             </>
           )
         }

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { extractUsStateCode, formatUsStateLabel } from '../lib/geocode';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
 import { useToast } from '../contexts/ToastContext';
 import type { BrowserProfile, LaunchHistoryEntry } from '../types/database';
@@ -45,6 +46,7 @@ const MAP_MODES: Array<{ id: MapRadiusMode; label: string }> = [
 ];
 
 type AreaFilter = 'all' | 'missing' | 'covered';
+type AllProfilesStatusFilter = 'all' | 'active' | 'inactive';
 
 const VISUALS_STORAGE_KEY = 'reeses.map.visuals';
 const MODE_STORAGE_KEY = 'reeses.map.radiusMode';
@@ -128,6 +130,8 @@ export function MapPage() {
   const [fitAllTrigger, setFitAllTrigger] = useState(0);
   const [areaSearch, setAreaSearch] = useState('');
   const [areaFilter, setAreaFilter] = useState<AreaFilter>('all');
+  const [allStatusFilter, setAllStatusFilter] = useState<AllProfilesStatusFilter>('all');
+  const [allStateFilter, setAllStateFilter] = useState<string>('all');
   const [mobileTab, setMobileTab] = useState<'map' | 'areas'>('map');
 
   useEffect(() => {
@@ -248,6 +252,31 @@ export function MapPage() {
       });
   }, [profilesQuery.data, todayKey]);
 
+  const statusFilteredAllPlaced = useMemo(() => {
+    return placed.filter((p) => {
+      if (allStatusFilter === 'active' && !p.is_active) return false;
+      if (allStatusFilter === 'inactive' && p.is_active) return false;
+      return true;
+    });
+  }, [placed, allStatusFilter]);
+
+  const availableStates = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const profile of statusFilteredAllPlaced) {
+      const code = extractUsStateCode(profile.area);
+      if (!code) continue;
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, count]) => ({ code, count, label: formatUsStateLabel(code) }));
+  }, [statusFilteredAllPlaced]);
+
+  const effectiveAllStateFilter = useMemo(() => {
+    if (allStateFilter === 'all') return 'all';
+    return availableStates.some((s) => s.code === allStateFilter) ? allStateFilter : 'all';
+  }, [allStateFilter, availableStates]);
+
   const priorityProfiles = useMemo(() => {
     if (radiusMode === 'first_daily') {
       return placed.filter((p) => p.profile_priority === 'first');
@@ -258,8 +287,13 @@ export function MapPage() {
     if (radiusMode === 'inactive' || radiusMode === 'inactive_daily') {
       return placed.filter((p) => !p.is_active);
     }
-    return placed;
-  }, [placed, radiusMode]);
+    return statusFilteredAllPlaced.filter((p) => {
+      if (effectiveAllStateFilter !== 'all') {
+        return extractUsStateCode(p.area) === effectiveAllStateFilter;
+      }
+      return true;
+    });
+  }, [placed, radiusMode, statusFilteredAllPlaced, effectiveAllStateFilter]);
 
   const { coverage, coveredToday } = useMemo(() => {
     const byArea = new Map<string, { total: number; covered: number; launches: number }>();
@@ -393,6 +427,79 @@ export function MapPage() {
         </div>
       </div>
 
+      {/* All Profiles Filter Dropdowns (Status & State) */}
+      {radiusMode === 'all' && (
+        <div className="shrink-0 px-4 md:px-6 py-2 border-b border-[var(--hairline)] bg-[var(--bg)] flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="map-all-status-filter"
+              className="text-[12px] font-medium text-[var(--muted)] whitespace-nowrap"
+            >
+              Status
+            </label>
+            <select
+              id="map-all-status-filter"
+              aria-label="Filter All Profiles by status"
+              value={allStatusFilter}
+              onChange={(e) => {
+                setAllStatusFilter(e.target.value as AllProfilesStatusFilter);
+                setSelectedArea(null);
+                setFitAllTrigger((n) => n + 1);
+              }}
+              className="h-8 max-md:h-10 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text)] cursor-pointer transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
+            >
+              <option value="all">All (Active & Inactive)</option>
+              <option value="active">Active profiles</option>
+              <option value="inactive">Inactive profiles</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="map-all-state-filter"
+              className="text-[12px] font-medium text-[var(--muted)] whitespace-nowrap"
+            >
+              State
+            </label>
+            <select
+              id="map-all-state-filter"
+              aria-label="Filter All Profiles by state"
+              value={effectiveAllStateFilter}
+              onChange={(e) => {
+                setAllStateFilter(e.target.value);
+                setSelectedArea(null);
+                setFitAllTrigger((n) => n + 1);
+              }}
+              className="h-8 max-md:h-10 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text)] cursor-pointer transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
+            >
+              <option value="all">
+                All states ({statusFilteredAllPlaced.length})
+              </option>
+              {availableStates.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.label} ({s.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {(allStatusFilter !== 'all' || effectiveAllStateFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setAllStatusFilter('all');
+                setAllStateFilter('all');
+                setSelectedArea(null);
+                setFitAllTrigger((n) => n + 1);
+              }}
+              className="text-[12px] font-medium text-[var(--accent)] hover:underline cursor-pointer px-1 py-1"
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Mobile Map / Areas Segmented Switcher */}
       <div className="shrink-0 lg:hidden px-4 pt-3 pb-0">
         <div
@@ -486,7 +593,7 @@ export function MapPage() {
                 </div>
               ) : (
                 <LeafletMap
-                  placed={placed}
+                  placed={priorityProfiles}
                   visuals={visuals}
                   radiusMode={radiusMode}
                   tempPin={tempPin}
