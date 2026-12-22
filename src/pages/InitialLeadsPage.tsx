@@ -26,6 +26,7 @@ import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { PostPicturesGallery } from '../components/ui/PostPicturesGallery';
 import { StatusDot } from '../components/ui/StatusDot';
 import { NewLeadDialog } from '../components/leads/NewLeadDialog';
 import { QuickChatButton } from '../components/chat/QuickChatButton';
@@ -48,6 +49,7 @@ const COLUMN_OPTIONS = [
   { id: 'area', label: 'Area' },
   { id: 'service', label: 'Service' },
   { id: 'lead_status', label: 'Lead Status' },
+  { id: 'post_images', label: 'Pictures' },
   { id: 'first_message', label: 'First Message' },
   { id: 'job_context', label: 'Job Context' },
   { id: 'post_text', label: 'Post Text' },
@@ -160,7 +162,7 @@ export function InitialLeadsPage() {
     queryFn: async () => {
       let query = supabase
         .from('initial_leads')
-        .select('*', needsExactCount ? { count: 'exact' } : undefined);
+        .select('*, raw_posts(post_images)', needsExactCount ? { count: 'exact' } : undefined);
 
       if (statusFilter !== 'All') {
         query = query.eq('lead_status', statusFilter);
@@ -203,7 +205,7 @@ export function InitialLeadsPage() {
     }
     supabase
       .from('initial_leads')
-      .select('*')
+      .select('*, raw_posts(post_images)')
       .eq('id', idNum)
       .maybeSingle()
       .then(({ data }) => {
@@ -748,6 +750,31 @@ export function InitialLeadsPage() {
         ),
       },
       {
+        id: 'post_images',
+        header: 'Pictures',
+        size: 95,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const count = row.original.raw_posts?.post_images?.length ?? 0;
+          if (count === 0) {
+            return <span className="font-mono-tabular text-[12px] text-[var(--muted)]">—</span>;
+          }
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveRowId(row.original.id);
+                setDrawerLead(row.original);
+              }}
+              className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              {count} {count === 1 ? 'photo' : 'photos'}
+            </button>
+          );
+        },
+      },
+      {
         id: 'first_message',
         accessorKey: 'first_message',
         header: 'First Message',
@@ -1031,6 +1058,12 @@ export function InitialLeadsPage() {
                 )}
                 {lead.area && <span className="truncate">· {lead.area}</span>}
                 {lead.service && <span className="truncate">· {lead.service}</span>}
+                {(lead.raw_posts?.post_images?.length ?? 0) > 0 && (
+                  <span className="font-mono-tabular shrink-0 text-[var(--accent)]">
+                    · {lead.raw_posts!.post_images.length}{' '}
+                    {lead.raw_posts!.post_images.length === 1 ? 'photo' : 'photos'}
+                  </span>
+                )}
               </div>
               {lead.phone_number && (
                 <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
@@ -1279,6 +1312,16 @@ export function InitialLeadsPage() {
                   <div className="max-h-36 overflow-y-auto rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-3 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--text)]">
                     {drawerLead.post_text}
                   </div>
+                </div>
+              )}
+
+              {(drawerLead.raw_posts?.post_images?.length ?? 0) > 0 && (
+                <div className="border-t border-[var(--hairline)] pt-3">
+                  <PostPicturesGallery
+                    images={drawerLead.raw_posts?.post_images ?? []}
+                    onCopyUrl={copyText}
+                    showEmpty={false}
+                  />
                 </div>
               )}
 

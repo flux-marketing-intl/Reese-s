@@ -172,6 +172,7 @@ export interface InitialLead {
   first_message: string;
   post_text: string;
   job_context: string;
+  raw_posts?: { post_images: string[] } | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

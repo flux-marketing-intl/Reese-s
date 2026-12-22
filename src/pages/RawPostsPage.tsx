@@ -37,6 +37,7 @@ import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
+import { PostPicturesGallery } from '../components/ui/PostPicturesGallery';
 import { StatusDot } from '../components/ui/StatusDot';
 import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
 import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetailsDialog';
@@ -516,21 +517,49 @@ export function RawPostsPage() {
   };
 
   // Optimistic status update
-  const handleStatusChange = async (post: RawPost, nextStatus: RawPostStatus) => {
-    if (drawerPost?.id === post.id) {
-      setDrawerPost({ ...drawerPost, status: nextStatus });
-    }
-    const { error } = await supabase
-      .from('raw_posts')
-      .update({ status: nextStatus })
-      .eq('id', post.id);
-    if (error) {
-      toast(error.message, 'error');
-      return;
-    }
-    toast(`Status set to ${nextStatus}`);
-    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
-  };
+  const handleStatusChange = useCallback(
+    async (post: RawPost, nextStatus: RawPostStatus) => {
+      if (post.status === nextStatus) return;
+
+      const prevLists = queryClient.getQueriesData<{ rows: RawPost[]; total: number }>({
+        queryKey: ['raw_posts_list'],
+      });
+      const prevDrawer = drawerPost;
+
+      queryClient.setQueriesData<{ rows: RawPost[]; total: number }>(
+        { queryKey: ['raw_posts_list'] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                rows: old.rows.map((r) => (r.id === post.id ? { ...r, status: nextStatus } : r)),
+              }
+            : old,
+      );
+
+      if (drawerPost?.id === post.id) {
+        setDrawerPost({ ...drawerPost, status: nextStatus });
+      }
+
+      const { error } = await supabase
+        .from('raw_posts')
+        .update({ status: nextStatus })
+        .eq('id', post.id);
+
+      if (error) {
+        prevLists.forEach(([key, val]) => queryClient.setQueryData(key, val));
+        if (prevDrawer?.id === post.id) setDrawerPost(prevDrawer);
+        toast(error.message, 'error');
+        return;
+      }
+
+      toast(`Status set to ${nextStatus}`);
+      void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+      void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+      void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+    },
+    [drawerPost, queryClient, toast],
+  );
 
   const handleDeleteConfirm = async () => {
     if (!isAdmin || !deletePostIds || deletePostIds.length === 0 || deletingPosts) return;
@@ -965,8 +994,41 @@ export function RawPostsPage() {
         id: 'status',
         accessorKey: 'status',
         header: 'Status',
-        size: 118,
-        cell: ({ row }) => <StatusDot status={row.original.status} />,
+        size: 135,
+        cell: ({ row }) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Change status for ${row.original.name || `post #${row.original.id}`}`}
+                  className="inline-flex items-center justify-between gap-1.5 rounded-md px-1.5 py-0.5 -ml-1.5 hover:bg-[var(--surface-hover)] cursor-pointer max-w-full transition-ui"
+                >
+                  <StatusDot status={row.original.status} />
+                  <ChevronDown size={12} strokeWidth={1.75} className="text-[var(--muted)] shrink-0" />
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content
+                  align="start"
+                  sideOffset={6}
+                  className="z-50 min-w-[155px] rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-1.5 text-[12.5px]"
+                  style={{ boxShadow: 'var(--shadow-float)' }}
+                >
+                  {RAW_POST_STATUSES.map((st) => (
+                    <DropdownMenu.Item
+                      key={st}
+                      onSelect={() => void handleStatusChange(row.original, st)}
+                      className="flex items-center justify-between rounded-lg px-2.5 py-2 cursor-pointer outline-none data-[highlighted]:bg-[var(--surface-hover)] transition-ui"
+                    >
+                      <StatusDot status={st} />
+                    </DropdownMenu.Item>
+                  ))}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          </div>
+        ),
       },
       {
         id: 'posted_at',
@@ -1030,7 +1092,7 @@ export function RawPostsPage() {
         ),
       },
     ],
-    [copyText],
+    [copyText, handleStatusChange],
   );
 
   const selectedArray = useMemo(() => Array.from(selectedIds).map(Number), [selectedIds]);
@@ -2022,58 +2084,11 @@ export function RawPostsPage() {
             </div>
 
             {/* Pictures */}
-            <div className="border-t border-[var(--hairline)] pt-4 space-y-2.5">
-              <div className="text-[11.5px] font-medium text-[var(--muted)]">
-                Pictures ({drawerPost.post_images?.length ?? 0})
-              </div>
-              {(drawerPost.post_images?.length ?? 0) === 0 ? (
-                <div className="text-[12.5px] text-[var(--muted)]">No pictures attached.</div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    {drawerPost.post_images.map((imgUrl, idx) => (
-                      <a
-                        key={imgUrl}
-                        href={imgUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block h-20 w-20 overflow-hidden rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] hover:border-[var(--accent)] transition-ui"
-                        title={imgUrl}
-                      >
-                        <img
-                          src={imgUrl}
-                          alt={`Post attachment ${idx + 1}`}
-                          loading="lazy"
-                          className="h-full w-full object-cover"
-                        />
-                      </a>
-                    ))}
-                  </div>
-                  <ul className="space-y-1">
-                    {drawerPost.post_images.map((imgUrl) => (
-                      <li key={imgUrl} className="flex items-center justify-between gap-2 min-w-0">
-                        <a
-                          href={imgUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="font-mono-tabular text-[11.5px] text-[var(--accent)] hover:underline truncate"
-                          title={imgUrl}
-                        >
-                          {formatShortUrl(imgUrl)}
-                        </a>
-                        <button
-                          type="button"
-                          aria-label="Copy image URL"
-                          onClick={() => void copyText(imgUrl, 'Image URL')}
-                          className="shrink-0 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
-                        >
-                          <Copy size={12} strokeWidth={1.5} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+            <div className="border-t border-[var(--hairline)] pt-4">
+              <PostPicturesGallery
+                images={drawerPost.post_images ?? []}
+                onCopyUrl={copyText}
+              />
             </div>
 
             {/* Metadata Grid */}
