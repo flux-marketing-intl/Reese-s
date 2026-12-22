@@ -131,6 +131,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/opened') {
+      const opened = await callIxApi('/profile-opened-list', {});
+      const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
+      const openedIds = list.map((item) => String(item?.profile_id ?? '')).filter(Boolean);
+      sendJson(res, 200, { ok: true, openedIds });
+      return;
+    }
+
     if (pathname.startsWith('/status/')) {
       const profileId = coerceProfileId(pathname.slice('/status/'.length));
       if (!profileId) {

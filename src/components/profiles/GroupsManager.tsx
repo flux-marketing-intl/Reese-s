@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Check, FolderPlus, Layers, Pencil, Plus, Rocket, Search, Trash2, X } from 'lucide-react';
+import { Check, FolderPlus, Layers, Pencil, Plus, Rocket, Search, Square, Trash2, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { launchIxBrowserProfile } from '../../lib/ixbrowser';
+import { launchIxBrowserProfile, stopIxBrowserProfile } from '../../lib/ixbrowser';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { BrowserProfile, LaunchHistoryEntry } from '../../types/database';
@@ -61,11 +61,15 @@ async function recordProfileLaunch(p: BrowserProfile, who: string, email: string
 export function GroupsManager({
   profiles,
   dbGroups,
+  openedProfileIds,
   onChanged,
+  onRefreshOpened,
 }: {
   profiles: BrowserProfile[];
   dbGroups: string[];
+  openedProfileIds: Set<string>;
   onChanged: () => void;
+  onRefreshOpened?: () => void;
 }) {
   const { user, profile } = useAuth();
   const { toast } = useToast();
@@ -73,7 +77,9 @@ export function GroupsManager({
   const [draftGroups, setDraftGroups] = useState<string[]>(() => readDraftGroups());
   const [newGroup, setNewGroup] = useState('');
   const [launchingGroup, setLaunchingGroup] = useState<string | null>(null);
+  const [closingGroup, setClosingGroup] = useState<string | null>(null);
   const [launchingProfileId, setLaunchingProfileId] = useState<string | null>(null);
+  const [closingProfileId, setClosingProfileId] = useState<string | null>(null);
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -82,7 +88,11 @@ export function GroupsManager({
     members: BrowserProfile[];
   } | null>(null);
 
-  const launchBusy = launchingGroup !== null || launchingProfileId !== null;
+  const launchBusy =
+    launchingGroup !== null ||
+    closingGroup !== null ||
+    launchingProfileId !== null ||
+    closingProfileId !== null;
   const actorName = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
   const actorEmail = profile?.email || user?.email || null;
 
@@ -175,7 +185,22 @@ export function GroupsManager({
       toast(`Could not launch ${p.profile_name} after 3 tries. Check ixBrowser & Bridge.`, 'error');
     }
     onChanged();
+    onRefreshOpened?.();
     setLaunchingProfileId(null);
+  };
+
+  const stopOne = async (p: BrowserProfile) => {
+    if (launchBusy) return;
+    setClosingProfileId(p.id);
+    try {
+      await stopIxBrowserProfile(p.ix_profile_id);
+      toast(`Closed ${p.profile_name}`);
+      onRefreshOpened?.();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : `Could not close ${p.profile_name}`, 'error');
+    } finally {
+      setClosingProfileId(null);
+    }
   };
 
   const renameGroup = async (oldName: string) => {
@@ -239,12 +264,43 @@ export function GroupsManager({
     }
 
     onChanged();
+    onRefreshOpened?.();
     setLaunchingGroup(null);
     if (failed.length === 0) {
       toast(`Launched all ${success} ${success === 1 ? 'profile' : 'profiles'} in "${groupName}"`);
     } else {
       toast(
         `"${groupName}": launched ${success}/${launchable.length}. Failed: ${failed.join(', ')}`,
+        'error',
+      );
+    }
+  };
+
+  const stopGroup = async (groupName: string, members: BrowserProfile[]) => {
+    const openMembers = members.filter((p) => openedProfileIds.has(String(p.ix_profile_id)));
+    const targets = openMembers.length > 0 ? openMembers : members;
+    if (targets.length === 0) return;
+
+    setClosingGroup(groupName);
+    let closed = 0;
+    const failed: string[] = [];
+
+    for (const p of targets) {
+      try {
+        await stopIxBrowserProfile(p.ix_profile_id);
+        closed++;
+      } catch {
+        failed.push(p.profile_name);
+      }
+    }
+
+    onRefreshOpened?.();
+    setClosingGroup(null);
+    if (failed.length === 0) {
+      toast(`Closed ${closed} ${closed === 1 ? 'profile' : 'profiles'} in "${groupName}"`);
+    } else {
+      toast(
+        `"${groupName}": closed ${closed}/${targets.length}. Failed: ${failed.join(', ')}`,
         'error',
       );
     }
@@ -346,6 +402,16 @@ export function GroupsManager({
                       </button>
                       <Button
                         size="sm"
+                        variant="secondary"
+                        disabled={launchBusy || busy || members.length === 0}
+                        onClick={() => void stopGroup(name, members)}
+                        title="Close running profiles in this group"
+                      >
+                        <Square size={11} strokeWidth={1.75} />
+                        <span>{closingGroup === name ? 'Closing…' : 'Close'}</span>
+                      </Button>
+                      <Button
+                        size="sm"
                         variant="primary"
                         disabled={launchBusy || busy || activeCount === 0}
                         onClick={() => void launchGroup(name, members)}
@@ -423,6 +489,16 @@ export function GroupsManager({
                           <option value={UNGROUP_VALUE}>Ungroup</option>
                         </select>
 
+                        <Button
+                          size="sm"
+                          variant={openedProfileIds.has(String(p.ix_profile_id)) ? 'danger' : 'secondary'}
+                          disabled={launchBusy || busy}
+                          onClick={() => void stopOne(p)}
+                          title="Close profile in ixBrowser"
+                          aria-label={`Close ${p.profile_name}`}
+                        >
+                          <Square size={11} strokeWidth={1.75} />
+                        </Button>
                         <Button
                           size="sm"
                           variant="secondary"

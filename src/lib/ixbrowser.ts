@@ -14,6 +14,41 @@ function coerceId(id: string): number | string {
   return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
 }
 
+function isBridgeNetworkError(err: unknown): boolean {
+  return err instanceof TypeError || /failed to fetch|network/i.test(String(err));
+}
+
+async function invokeDirectIxApi<T>(
+  path: string,
+  body: Record<string, unknown>,
+  fallbackMessage: string,
+): Promise<T> {
+  try {
+    const res = await fetch(`${DIRECT_IX_API}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'omit',
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      code?: number;
+      message?: string;
+      data?: T;
+      error?: { code?: number; message?: string };
+    } | null;
+    const code = json?.error?.code ?? json?.code;
+    if (!res.ok || (code !== undefined && code !== 0)) {
+      throw new Error(json?.error?.message || json?.message || `${fallbackMessage} (HTTP ${res.status})`);
+    }
+    return (json?.data ?? json ?? {}) as T;
+  } catch (directErr) {
+    if (directErr instanceof TypeError) {
+      throw new Error(IXBROWSER_UNREACHABLE);
+    }
+    throw directErr instanceof Error ? directErr : new Error(IXBROWSER_UNREACHABLE);
+  }
+}
+
 export async function launchIxBrowserProfile(profileId: string): Promise<void> {
   // 1. Try local ixBrowser Bridge first (required when served over HTTPS due to CORS)
   try {
@@ -27,53 +62,81 @@ export async function launchIxBrowserProfile(profileId: string): Promise<void> {
     }
     return;
   } catch (bridgeErr) {
-    // Only fall back to direct local API if the bridge port itself wasn't reachable
-    const isNetworkErr =
-      bridgeErr instanceof TypeError || /failed to fetch|network/i.test(String(bridgeErr));
-    if (!isNetworkErr) {
+    if (!isBridgeNetworkError(bridgeErr)) {
       throw bridgeErr instanceof Error ? bridgeErr : new Error(IXBROWSER_UNREACHABLE);
     }
   }
 
   // 2. Direct fallback to ixBrowser local REST API (works when CORS/Local Network permits)
-  try {
-    const res = await fetch(`${DIRECT_IX_API}/profile-open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit',
-      body: JSON.stringify({
-        profile_id: coerceId(profileId),
-        cookies_backup: false,
-        load_profile_info_page: false,
-      }),
-    });
-    const json = (await res.json().catch(() => null)) as {
-      code?: number;
-      message?: string;
-      error?: { code?: number; message?: string };
-    } | null;
-    const code = json?.error?.code ?? json?.code;
-    if (!res.ok || (code !== undefined && code !== 0)) {
-      throw new Error(
-        json?.error?.message || json?.message || `ixBrowser refused to launch (HTTP ${res.status})`,
-      );
-    }
-  } catch (directErr) {
-    if (directErr instanceof TypeError) {
-      throw new Error(IXBROWSER_UNREACHABLE);
-    }
-    throw directErr instanceof Error ? directErr : new Error(IXBROWSER_UNREACHABLE);
-  }
+  await invokeDirectIxApi(
+    '/profile-open',
+    {
+      profile_id: coerceId(profileId),
+      cookies_backup: false,
+      load_profile_info_page: false,
+    },
+    'ixBrowser refused to launch',
+  );
 }
 
 export async function stopIxBrowserProfile(profileId: string): Promise<void> {
-  const res = await fetch(`${BRIDGE_URL}/stop/${encodeURIComponent(profileId)}`, {
-    method: 'GET',
-    credentials: 'omit',
-  }).catch(() => null);
-  if (!res) throw new Error(IXBROWSER_UNREACHABLE);
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new Error(body.error || `Stop failed (HTTP ${res.status})`);
+  try {
+    const res = await fetch(`${BRIDGE_URL}/stop/${encodeURIComponent(profileId)}`, {
+      method: 'GET',
+      credentials: 'omit',
+    });
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || body.ok === false) {
+      throw new Error(body.error || `Close failed (HTTP ${res.status})`);
+    }
+    return;
+  } catch (bridgeErr) {
+    if (!isBridgeNetworkError(bridgeErr)) {
+      throw bridgeErr instanceof Error ? bridgeErr : new Error(IXBROWSER_UNREACHABLE);
+    }
+  }
+
+  await invokeDirectIxApi(
+    '/profile-close',
+    { profile_id: coerceId(profileId) },
+    'ixBrowser refused to close',
+  );
+}
+
+export async function fetchOpenedIxProfileIds(): Promise<Set<string>> {
+  let bridgeReturned404 = false;
+  try {
+    const res = await fetch(`${BRIDGE_URL}/opened`, {
+      method: 'GET',
+      credentials: 'omit',
+    });
+    if (res.status === 404) {
+      bridgeReturned404 = true;
+    } else if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        openedIds?: Array<string | number>;
+      };
+      if (body.ok !== false && Array.isArray(body.openedIds)) {
+        return new Set(body.openedIds.map((id) => String(id)));
+      }
+    }
+  } catch (err) {
+    if (!isBridgeNetworkError(err)) return new Set();
+  }
+
+  if (!bridgeReturned404) {
+    // Try direct API fallback if bridge wasn't reachable at all
+  }
+  try {
+    const data = await invokeDirectIxApi<
+      Array<{ profile_id?: number | string }> | { data?: Array<{ profile_id?: number | string }> }
+    >('/profile-opened-list', {}, 'Could not list open profiles');
+    const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+    return new Set(list.map((item) => String(item?.profile_id ?? '')).filter(Boolean));
+  } catch {
+    return new Set();
+  }
 }
 
 export async function pingIxBrowserBridge(): Promise<{ ok: boolean; error?: string }> {

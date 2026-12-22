@@ -10,6 +10,7 @@ import {
   Rocket,
   Rows3,
   Search,
+  Square,
   Trash2,
   Upload,
   X,
@@ -19,7 +20,9 @@ import { formatDateTime } from '../lib/format';
 import {
   downloadIxBrowserBridgeZip,
   fetchIxBrowserProfiles,
+  fetchOpenedIxProfileIds,
   launchIxBrowserProfile,
+  stopIxBrowserProfile,
 } from '../lib/ixbrowser';
 import { geocodeUsArea } from '../lib/geocode';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
@@ -101,6 +104,8 @@ export function BrowserProfilesPage() {
   const [howToOpen, setHowToOpen] = useState(false);
   const [downloadingBridge, setDownloadingBridge] = useState(false);
   const [syncingIx, setSyncingIx] = useState(false);
+  const [openedProfileIds, setOpenedProfileIds] = useState<Set<string>>(() => new Set());
+  const [stoppingProfileId, setStoppingProfileId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<
     { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
   >(null);
@@ -253,6 +258,20 @@ export function BrowserProfilesPage() {
     });
   }, [addedDateFilter, allProfiles, profileView, searchInput, sorting, todayKey]);
 
+  const refreshOpenedProfiles = useCallback(async () => {
+    const ids = await fetchOpenedIxProfileIds();
+    setOpenedProfileIds(ids);
+  }, []);
+
+  useEffect(() => {
+    void refreshOpenedProfiles();
+    const onFocus = () => {
+      void refreshOpenedProfiles();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshOpenedProfiles]);
+
   const handleLaunch = useCallback(
     async (p: BrowserProfile) => {
       if (!p.is_active) {
@@ -261,6 +280,12 @@ export function BrowserProfilesPage() {
       }
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
+        setOpenedProfileIds((prev) => {
+          const next = new Set(prev);
+          next.add(String(p.ix_profile_id));
+          return next;
+        });
+        window.setTimeout(() => void refreshOpenedProfiles(), 700);
         const who = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
         const nowIso = new Date().toISOString();
         const prevHistory = Array.isArray(p.launch_history) ? p.launch_history : [];
@@ -309,7 +334,29 @@ export function BrowserProfilesPage() {
         toast(err instanceof Error ? err.message : 'Failed to launch ixBrowser profile', 'error');
       }
     },
-    [drawerProfile, profile?.email, profile?.full_name, queryClient, toast, user?.email],
+    [drawerProfile, profile?.email, profile?.full_name, queryClient, refreshOpenedProfiles, toast, user?.email],
+  );
+
+  const handleStop = useCallback(
+    async (p: BrowserProfile) => {
+      if (stoppingProfileId) return;
+      setStoppingProfileId(p.id);
+      try {
+        await stopIxBrowserProfile(p.ix_profile_id);
+        setOpenedProfileIds((prev) => {
+          const next = new Set(prev);
+          next.delete(String(p.ix_profile_id));
+          return next;
+        });
+        toast(`Closed ${p.profile_name}`);
+        window.setTimeout(() => void refreshOpenedProfiles(), 500);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Failed to close ixBrowser profile', 'error');
+      } finally {
+        setStoppingProfileId(null);
+      }
+    },
+    [refreshOpenedProfiles, stoppingProfileId, toast],
   );
 
   const handleToggleActive = useCallback(
@@ -604,12 +651,31 @@ export function BrowserProfilesPage() {
         id: 'profile_name',
         accessorKey: 'profile_name',
         header: 'Profile Name',
-        size: 170,
-        cell: ({ row }) => (
-          <span className="font-medium text-[var(--text)] block truncate">
-            {row.original.profile_name}
-          </span>
-        ),
+        size: 185,
+        cell: ({ row }) => {
+          const isOpen = openedProfileIds.has(String(row.original.ix_profile_id));
+          return (
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-medium text-[var(--text)] truncate">
+                {row.original.profile_name}
+              </span>
+              {isOpen && (
+                <span
+                  title="Currently open in ixBrowser"
+                  className="inline-flex items-center gap-1 shrink-0 font-mono-tabular text-[10.5px] font-medium"
+                  style={{ color: 'var(--status-olive)' }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-[6px] w-[6px] rounded-full"
+                    style={{ backgroundColor: 'var(--status-olive)' }}
+                  />
+                  Open
+                </span>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: 'ix_profile_id',
@@ -758,49 +824,65 @@ export function BrowserProfilesPage() {
         id: 'actions',
         enableSorting: false,
         header: 'Actions',
-        size: 155,
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-            <span
-              className="inline-flex"
-              title={row.original.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
-            >
+        size: 215,
+        cell: ({ row }) => {
+          const p = row.original;
+          const isOpen = openedProfileIds.has(String(p.ix_profile_id));
+          const isStopping = stoppingProfileId === p.id;
+          return (
+            <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+              <span
+                className="inline-flex"
+                title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+              >
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!p.is_active}
+                  onClick={() => void handleLaunch(p)}
+                >
+                  <Rocket size={12} strokeWidth={1.5} />
+                  <span>Launch</span>
+                </Button>
+              </span>
               <Button
                 size="sm"
-                variant="primary"
-                disabled={!row.original.is_active}
-                onClick={() => void handleLaunch(row.original)}
+                variant={isOpen ? 'danger' : 'secondary'}
+                disabled={isStopping}
+                onClick={() => void handleStop(p)}
+                title={isOpen ? 'Close open ixBrowser window' : 'Close profile in ixBrowser'}
+                aria-label={`Close ${p.profile_name}`}
               >
-                <Rocket size={12} strokeWidth={1.5} />
-                <span>Launch</span>
+                <Square size={11} strokeWidth={1.75} />
+                <span>{isStopping ? 'Closing…' : 'Close'}</span>
               </Button>
-            </span>
-            <button
-              type="button"
-              aria-label={`Edit ${row.original.profile_name}`}
-              onClick={() => {
-                setEditingProfile(row.original);
-                setFormOpen(true);
-              }}
-              className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
-            >
-              <Pencil size={13} strokeWidth={1.75} />
-            </button>
-            {isAdmin && (
               <button
                 type="button"
-                aria-label={`Delete ${row.original.profile_name}`}
-                onClick={() => void handleDelete(row.original)}
-                className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                aria-label={`Edit ${p.profile_name}`}
+                onClick={() => {
+                  setEditingProfile(p);
+                  setFormOpen(true);
+                }}
+                className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
               >
-                <Trash2 size={13} strokeWidth={1.75} />
+                <Pencil size={13} strokeWidth={1.75} />
               </button>
-            )}
-          </div>
-        ),
+              {isAdmin && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${p.profile_name}`}
+                  onClick={() => void handleDelete(p)}
+                  className="p-1.5 rounded-lg text-[var(--muted)] hover:text-[var(--status-brick)] hover:bg-[var(--surface-hover)] cursor-pointer transition-ui"
+                >
+                  <Trash2 size={13} strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          );
+        },
       },
     ],
-    [handleDelete, handleLaunch, handleToggleActive, handleUpdatePriority, isAdmin],
+    [handleDelete, handleLaunch, handleStop, handleToggleActive, handleUpdatePriority, isAdmin, openedProfileIds, stoppingProfileId],
   );
 
   const selectedArray = Array.from(selectedIds).map(String);
@@ -1023,7 +1105,9 @@ export function BrowserProfilesPage() {
         <GroupsManager
           profiles={allProfiles}
           dbGroups={groups}
+          openedProfileIds={openedProfileIds}
           onChanged={() => void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] })}
+          onRefreshOpened={() => void refreshOpenedProfiles()}
         />
       ) : (
         <DataGrid
@@ -1094,23 +1178,37 @@ export function BrowserProfilesPage() {
                     {p.account_area || '—'}
                     {p.group_name ? ` · ${p.group_name}` : ''}
                   </span>
-                  <span
-                    className="inline-flex"
-                    title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
-                  >
+                  <div className="flex items-center gap-1.5 shrink-0">
                     <Button
                       size="sm"
-                      variant="primary"
-                      disabled={!p.is_active}
+                      variant={openedProfileIds.has(String(p.ix_profile_id)) ? 'danger' : 'secondary'}
+                      disabled={stoppingProfileId === p.id}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void handleLaunch(p);
+                        void handleStop(p);
                       }}
                     >
-                      <Rocket size={12} strokeWidth={1.5} />
-                      <span>Launch</span>
+                      <Square size={11} strokeWidth={1.75} />
+                      <span>{stoppingProfileId === p.id ? 'Closing…' : 'Close'}</span>
                     </Button>
-                  </span>
+                    <span
+                      className="inline-flex"
+                      title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+                    >
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!p.is_active}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleLaunch(p);
+                        }}
+                      >
+                        <Rocket size={12} strokeWidth={1.5} />
+                        <span>Launch</span>
+                      </Button>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1141,6 +1239,17 @@ export function BrowserProfilesPage() {
               >
                 <Pencil size={13} strokeWidth={1.5} />
                 <span>Edit</span>
+              </Button>
+              <Button
+                size="sm"
+                variant={
+                  openedProfileIds.has(String(drawerProfile.ix_profile_id)) ? 'danger' : 'secondary'
+                }
+                disabled={stoppingProfileId === drawerProfile.id}
+                onClick={() => void handleStop(drawerProfile)}
+              >
+                <Square size={11} strokeWidth={1.75} />
+                <span>{stoppingProfileId === drawerProfile.id ? 'Closing…' : 'Close'}</span>
               </Button>
               <span
                 className="inline-flex"
