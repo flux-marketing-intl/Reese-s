@@ -342,6 +342,9 @@ export function GroupsManager({
           {groupNames.map((name) => {
             const members = profilesByGroup.get(name) ?? [];
             const activeCount = members.filter((p) => p.is_active !== false).length;
+            const openCount = members.filter((p) =>
+              openedProfileIds.has(String(p.ix_profile_id)),
+            ).length;
             const isRenaming = renamingGroup === name;
 
             return (
@@ -400,27 +403,30 @@ export function GroupsManager({
                       >
                         <Trash2 size={13} strokeWidth={1.5} />
                       </button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={launchBusy || busy || members.length === 0}
-                        onClick={() => void stopGroup(name, members)}
-                        title="Close running profiles in this group"
-                      >
-                        <Square size={11} strokeWidth={1.75} />
-                        <span>{closingGroup === name ? 'Closing…' : 'Close'}</span>
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={launchBusy || busy || activeCount === 0}
-                        onClick={() => void launchGroup(name, members)}
-                      >
-                        <Rocket size={12} strokeWidth={1.5} />
-                        <span>
-                          {launchingGroup === name ? 'Launching…' : `Launch (${activeCount})`}
-                        </span>
-                      </Button>
+                      {openCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={launchBusy || busy}
+                          onClick={() => void stopGroup(name, members)}
+                          title="Close running profiles in this group"
+                        >
+                          <Square size={11} strokeWidth={1.75} />
+                          <span>{closingGroup === name ? 'Closing…' : `Close (${openCount})`}</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={launchBusy || busy || activeCount === 0}
+                          onClick={() => void launchGroup(name, members)}
+                        >
+                          <Rocket size={12} strokeWidth={1.5} />
+                          <span>
+                            {launchingGroup === name ? 'Launching…' : `Launch (${activeCount})`}
+                          </span>
+                        </Button>
+                      )}
                     </>
                   )}
                 </div>
@@ -489,25 +495,29 @@ export function GroupsManager({
                           <option value={UNGROUP_VALUE}>Ungroup</option>
                         </select>
 
-                        <Button
-                          size="sm"
-                          variant={openedProfileIds.has(String(p.ix_profile_id)) ? 'danger' : 'secondary'}
-                          disabled={launchBusy || busy}
-                          onClick={() => void stopOne(p)}
-                          title="Close profile in ixBrowser"
-                          aria-label={`Close ${p.profile_name}`}
-                        >
-                          <Square size={11} strokeWidth={1.75} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={launchBusy || busy || !p.is_active}
-                          onClick={() => void launchOne(p)}
-                          title="Launch profile"
-                        >
-                          <Rocket size={12} strokeWidth={1.5} />
-                        </Button>
+                        {openedProfileIds.has(String(p.ix_profile_id)) ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={launchBusy || busy}
+                            onClick={() => void stopOne(p)}
+                            title="Close profile in ixBrowser"
+                            aria-label={`Close ${p.profile_name}`}
+                          >
+                            <Square size={11} strokeWidth={1.75} />
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={launchBusy || busy || !p.is_active}
+                            onClick={() => void launchOne(p)}
+                            title="Launch profile"
+                            aria-label={`Launch ${p.profile_name}`}
+                          >
+                            <Rocket size={12} strokeWidth={1.5} />
+                          </Button>
+                        )}
                       </div>
                     ))}
                   </div>

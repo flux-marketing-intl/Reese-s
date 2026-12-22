@@ -352,6 +352,7 @@ export function BrowserProfilesPage() {
         window.setTimeout(() => void refreshOpenedProfiles(), 500);
       } catch (err) {
         toast(err instanceof Error ? err.message : 'Failed to close ixBrowser profile', 'error');
+        void refreshOpenedProfiles();
       } finally {
         setStoppingProfileId(null);
       }
@@ -824,38 +825,41 @@ export function BrowserProfilesPage() {
         id: 'actions',
         enableSorting: false,
         header: 'Actions',
-        size: 215,
+        size: 165,
         cell: ({ row }) => {
           const p = row.original;
           const isOpen = openedProfileIds.has(String(p.ix_profile_id));
           const isStopping = stoppingProfileId === p.id;
           return (
             <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-              <span
-                className="inline-flex"
-                title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
-              >
+              {isOpen ? (
                 <Button
                   size="sm"
-                  variant="primary"
-                  disabled={!p.is_active}
-                  onClick={() => void handleLaunch(p)}
+                  variant="danger"
+                  disabled={isStopping}
+                  onClick={() => void handleStop(p)}
+                  title="Close open ixBrowser window"
+                  aria-label={`Close ${p.profile_name}`}
                 >
-                  <Rocket size={12} strokeWidth={1.5} />
-                  <span>Launch</span>
+                  <Square size={11} strokeWidth={1.75} />
+                  <span>{isStopping ? 'Closing…' : 'Close'}</span>
                 </Button>
-              </span>
-              <Button
-                size="sm"
-                variant={isOpen ? 'danger' : 'secondary'}
-                disabled={isStopping}
-                onClick={() => void handleStop(p)}
-                title={isOpen ? 'Close open ixBrowser window' : 'Close profile in ixBrowser'}
-                aria-label={`Close ${p.profile_name}`}
-              >
-                <Square size={11} strokeWidth={1.75} />
-                <span>{isStopping ? 'Closing…' : 'Close'}</span>
-              </Button>
+              ) : (
+                <span
+                  className="inline-flex"
+                  title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+                >
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!p.is_active}
+                    onClick={() => void handleLaunch(p)}
+                  >
+                    <Rocket size={12} strokeWidth={1.5} />
+                    <span>Launch</span>
+                  </Button>
+                </span>
+              )}
               <button
                 type="button"
                 aria-label={`Edit ${p.profile_name}`}
@@ -1178,10 +1182,10 @@ export function BrowserProfilesPage() {
                     {p.account_area || '—'}
                     {p.group_name ? ` · ${p.group_name}` : ''}
                   </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  {openedProfileIds.has(String(p.ix_profile_id)) ? (
                     <Button
                       size="sm"
-                      variant={openedProfileIds.has(String(p.ix_profile_id)) ? 'danger' : 'secondary'}
+                      variant="danger"
                       disabled={stoppingProfileId === p.id}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1191,8 +1195,9 @@ export function BrowserProfilesPage() {
                       <Square size={11} strokeWidth={1.75} />
                       <span>{stoppingProfileId === p.id ? 'Closing…' : 'Close'}</span>
                     </Button>
+                  ) : (
                     <span
-                      className="inline-flex"
+                      className="inline-flex shrink-0"
                       title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
                     >
                       <Button
@@ -1208,7 +1213,7 @@ export function BrowserProfilesPage() {
                         <span>Launch</span>
                       </Button>
                     </span>
-                  </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1240,31 +1245,32 @@ export function BrowserProfilesPage() {
                 <Pencil size={13} strokeWidth={1.5} />
                 <span>Edit</span>
               </Button>
-              <Button
-                size="sm"
-                variant={
-                  openedProfileIds.has(String(drawerProfile.ix_profile_id)) ? 'danger' : 'secondary'
-                }
-                disabled={stoppingProfileId === drawerProfile.id}
-                onClick={() => void handleStop(drawerProfile)}
-              >
-                <Square size={11} strokeWidth={1.75} />
-                <span>{stoppingProfileId === drawerProfile.id ? 'Closing…' : 'Close'}</span>
-              </Button>
-              <span
-                className="inline-flex"
-                title={drawerProfile.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
-              >
+              {openedProfileIds.has(String(drawerProfile.ix_profile_id)) ? (
                 <Button
                   size="sm"
-                  variant="primary"
-                  disabled={!drawerProfile.is_active}
-                  onClick={() => void handleLaunch(drawerProfile)}
+                  variant="danger"
+                  disabled={stoppingProfileId === drawerProfile.id}
+                  onClick={() => void handleStop(drawerProfile)}
                 >
-                  <Rocket size={13} strokeWidth={1.5} />
-                  <span>Launch</span>
+                  <Square size={11} strokeWidth={1.75} />
+                  <span>{stoppingProfileId === drawerProfile.id ? 'Closing…' : 'Close'}</span>
                 </Button>
-              </span>
+              ) : (
+                <span
+                  className="inline-flex"
+                  title={drawerProfile.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+                >
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={!drawerProfile.is_active}
+                    onClick={() => void handleLaunch(drawerProfile)}
+                  >
+                    <Rocket size={13} strokeWidth={1.5} />
+                    <span>Launch</span>
+                  </Button>
+                </span>
+              )}
             </>
           )
         }
