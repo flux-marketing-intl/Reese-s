@@ -17,7 +17,7 @@ interface ConvertLeadDialogProps {
   onConverted: () => void;
   onNumberNotFound?: (post: RawPost) => Promise<void> | void;
   onLookupPhones?: (post: RawPost) => Promise<RawPost | null>;
-  lookingUpPhones?: boolean;
+  phoneLookupState?: 'idle' | 'active' | 'queued';
 }
 
 export function ConvertLeadDialog({
@@ -28,7 +28,7 @@ export function ConvertLeadDialog({
   onConverted,
   onNumberNotFound,
   onLookupPhones,
-  lookingUpPhones = false,
+  phoneLookupState = 'idle',
 }: ConvertLeadDialogProps) {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -83,10 +83,13 @@ export function ConvertLeadDialog({
     }
   };
 
+  const isLookupBusy = phoneLookupState !== 'idle';
+
   const handleFindPhonesClick = async () => {
-    if (!post || !onLookupPhones || lookingUpPhones) return;
+    if (!post || !onLookupPhones || isLookupBusy) return;
+    const requestedPostId = post.id;
     const updated = await onLookupPhones(post);
-    if (!updated) return;
+    if (!updated || post.id !== requestedPostId) return;
     const firstActive = (updated.phone_lookup_results ?? [])
       .flatMap((c) => c.phones)
       .find((ph) => !ph.isInactive)?.number;
@@ -344,17 +347,19 @@ export function ConvertLeadDialog({
                     {onLookupPhones && post.status === 'Qualified' && !post.duplicate_detected && (
                       <button
                         type="button"
-                        disabled={lookingUpPhones}
+                        disabled={isLookupBusy}
                         onClick={() => void handleFindPhonesClick()}
                         className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
                       >
                         <Phone size={11} strokeWidth={1.5} />
                         <span>
-                          {lookingUpPhones
+                          {phoneLookupState === 'active'
                             ? 'Searching…'
-                            : post.phone_lookup_status === 'idle'
-                              ? 'Find Wireless Phones'
-                              : 'Re-check'}
+                            : phoneLookupState === 'queued'
+                              ? 'Queued…'
+                              : post.phone_lookup_status === 'idle'
+                                ? 'Find Wireless Phones'
+                                : 'Re-check'}
                         </span>
                       </button>
                     )}

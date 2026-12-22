@@ -129,11 +129,23 @@ export function RawPostsPage() {
   const [deletingPosts, setDeletingPosts] = useState(false);
   const [classifying, setClassifying] = useState(false);
   const [checkingLabel, setCheckingLabel] = useState<string | null>(null);
-  const [lookingUpPhones, setLookingUpPhones] = useState(false);
+  const [activePhoneLookupIds, setActivePhoneLookupIds] = useState<Set<number>>(() => new Set());
+  const [queuedPhoneLookupIds, setQueuedPhoneLookupIds] = useState<Set<number>>(() => new Set());
+  const phoneLookupQueueRef = useRef<Array<{ postIds: number[]; fromSelection: boolean }>>([]);
+  const phoneLookupWorkerRunningRef = useRef(false);
+  const activePhoneLookupIdsRef = useRef<Set<number>>(new Set());
+  const queuedPhoneLookupIdsRef = useRef<Set<number>>(new Set());
+  const phoneLookupResolversRef = useRef<Map<number, Array<(post: RawPost | null) => void>>>(
+    new Map(),
+  );
   const [movingWrongPosts, setMovingWrongPosts] = useState(false);
   const throttledInvalidate = useThrottledInvalidate(queryClient, 2500);
   const drawerPostIdRef = useRef<number | null>(null);
   drawerPostIdRef.current = drawerPost?.id ?? null;
+  const drawerPostRef = useRef<RawPost | null>(null);
+  drawerPostRef.current = drawerPost;
+  const convertPostRef = useRef<RawPost | null>(null);
+  convertPostRef.current = convertPost;
 
   const {
     density,
@@ -690,151 +702,267 @@ export function RawPostsPage() {
     void queryClient.invalidateQueries({ queryKey: ['ai_auto_status'] });
   };
 
-  // Apify TruePeopleSearch wireless phone lookup on Qualified raw posts
-  const handleRunPhoneLookup = async (
+  const syncPhoneLookupSets = useCallback(() => {
+    setActivePhoneLookupIds(new Set(activePhoneLookupIdsRef.current));
+    setQueuedPhoneLookupIds(new Set(queuedPhoneLookupIdsRef.current));
+  }, []);
+
+  const getPhoneLookupState = useCallback(
+    (postId: number): 'active' | 'queued' | 'idle' => {
+      if (activePhoneLookupIds.has(postId)) return 'active';
+      if (queuedPhoneLookupIds.has(postId)) return 'queued';
+      return 'idle';
+    },
+    [activePhoneLookupIds, queuedPhoneLookupIds],
+  );
+
+  const resolvePhoneLookupWaiters = useCallback((postIds: number[], mergedById?: Map<number, RawPost>) => {
+    for (const id of postIds) {
+      const waiters = phoneLookupResolversRef.current.get(id);
+      if (!waiters || waiters.length === 0) continue;
+      phoneLookupResolversRef.current.delete(id);
+      const result = mergedById?.get(id) ?? null;
+      waiters.forEach((resolve) => resolve(result));
+    }
+  }, []);
+
+  const drainPhoneLookupQueue = useCallback(async () => {
+    if (phoneLookupWorkerRunningRef.current) return;
+    phoneLookupWorkerRunningRef.current = true;
+
+    try {
+      while (phoneLookupQueueRef.current.length > 0) {
+        const job = phoneLookupQueueRef.current.shift()!;
+        for (const id of job.postIds) {
+          queuedPhoneLookupIdsRef.current.delete(id);
+          activePhoneLookupIdsRef.current.add(id);
+        }
+        syncPhoneLookupSets();
+
+        const basePostById = new Map<number, RawPost>();
+        queryClient
+          .getQueriesData<{ rows: RawPost[]; total: number | null }>({
+            queryKey: ['raw_posts_list'],
+          })
+          .forEach(([, val]) => {
+            val?.rows.forEach((r) => basePostById.set(r.id, r));
+          });
+        if (drawerPostRef.current) basePostById.set(drawerPostRef.current.id, drawerPostRef.current);
+        if (convertPostRef.current) basePostById.set(convertPostRef.current.id, convertPostRef.current);
+
+        const { data, error } = await supabase.functions.invoke('apify-phone-lookup', {
+          body: { postIds: job.postIds },
+        });
+
+        for (const id of job.postIds) {
+          activePhoneLookupIdsRef.current.delete(id);
+        }
+        syncPhoneLookupSets();
+
+        if (error) {
+          let msg = error.message;
+          try {
+            const ctx = (error as { context?: Response }).context;
+            if (ctx) {
+              const parsed = (await ctx.json().catch(() => null)) as { error?: string } | null;
+              if (parsed?.error) msg = parsed.error;
+            }
+          } catch {
+            // Ignore parse failures
+          }
+          toast(msg, 'error');
+          resolvePhoneLookupWaiters(job.postIds);
+          continue;
+        }
+
+        const res = (data ?? {}) as {
+          ok?: boolean;
+          checked?: number;
+          found?: number;
+          notFound?: number;
+          movedNotFound?: number;
+          skippedNotQualified?: number;
+          skippedNoLocation?: number;
+          errors?: number;
+          error?: string;
+          message?: string;
+          results?: Array<{
+            id: number;
+            phone_lookup_status: PhoneLookupStatus;
+            phone_lookup_results: RawPostPhoneCandidate[];
+            phone_lookup_at: string;
+            phone_lookup_error: string | null;
+            section: RawPostSection;
+            movedToNotFound: boolean;
+          }>;
+        };
+
+        const outcomeById = new Map((res.results ?? []).map((item) => [item.id, item]));
+        const mergedById = new Map<number, RawPost>();
+        outcomeById.forEach((upd, id) => {
+          const base = basePostById.get(id);
+          if (base) {
+            mergedById.set(id, {
+              ...base,
+              phone_lookup_status: upd.phone_lookup_status,
+              phone_lookup_results: upd.phone_lookup_results,
+              phone_lookup_at: upd.phone_lookup_at,
+              phone_lookup_error: upd.phone_lookup_error,
+              section: upd.section,
+            });
+          }
+        });
+
+        if (outcomeById.size > 0) {
+          queryClient
+            .getQueriesData<{ rows: RawPost[]; total: number | null }>({
+              queryKey: ['raw_posts_list'],
+            })
+            .forEach(([key]) => {
+              const sectionKey = key[1] as RawPostSection | undefined;
+              queryClient.setQueryData<{ rows: RawPost[]; total: number | null }>(key, (old) =>
+                old
+                  ? {
+                      ...old,
+                      rows: old.rows
+                        .map((r) => {
+                          const upd = outcomeById.get(r.id);
+                          return upd
+                            ? {
+                                ...r,
+                                phone_lookup_status: upd.phone_lookup_status,
+                                phone_lookup_results: upd.phone_lookup_results,
+                                phone_lookup_at: upd.phone_lookup_at,
+                                phone_lookup_error: upd.phone_lookup_error,
+                                section: upd.section,
+                              }
+                            : r;
+                        })
+                        .filter((r) => !sectionKey || r.section === sectionKey),
+                    }
+                  : old,
+              );
+            });
+
+          setDrawerPost((prev) => {
+            if (!prev) return prev;
+            const upd = outcomeById.get(prev.id);
+            if (!upd) return prev;
+            return {
+              ...prev,
+              phone_lookup_status: upd.phone_lookup_status,
+              phone_lookup_results: upd.phone_lookup_results,
+              phone_lookup_at: upd.phone_lookup_at,
+              phone_lookup_error: upd.phone_lookup_error,
+              section: upd.section,
+            };
+          });
+
+          setConvertPost((prev) => {
+            if (!prev) return prev;
+            const upd = outcomeById.get(prev.id);
+            if (!upd) return prev;
+            return {
+              ...prev,
+              phone_lookup_status: upd.phone_lookup_status,
+              phone_lookup_results: upd.phone_lookup_results,
+              phone_lookup_at: upd.phone_lookup_at,
+              phone_lookup_error: upd.phone_lookup_error,
+              section: upd.section,
+            };
+          });
+        }
+
+        if (res.error) {
+          toast(res.error, 'error');
+        } else if ((res.checked ?? 0) === 0 && res.message) {
+          toast(res.message);
+        } else {
+          const notFoundCount = res.notFound ?? res.movedNotFound ?? 0;
+          const parts = [
+            `Checked ${res.checked ?? 0}`,
+            `${res.found ?? 0} with wireless`,
+            `${notFoundCount} not found`,
+          ];
+          if (res.skippedNotQualified) parts.push(`${res.skippedNotQualified} not Qualified`);
+          if (res.skippedNoLocation) parts.push(`${res.skippedNoLocation} missing US state/ZIP`);
+          if (res.errors) parts.push(`${res.errors} failed`);
+          toast(parts.join(' · '), { tone: res.errors ? 'error' : 'default' });
+        }
+
+        resolvePhoneLookupWaiters(job.postIds, mergedById);
+        void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
+        void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
+        void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
+        void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
+      }
+    } finally {
+      phoneLookupWorkerRunningRef.current = false;
+    }
+  }, [queryClient, resolvePhoneLookupWaiters, syncPhoneLookupSets, toast]);
+
+  // Apify TruePeopleSearch wireless phone lookup on Qualified raw posts (queued sequentially)
+  const handleRunPhoneLookup = (
     postIds: number[],
     fromSelection = false,
   ): Promise<RawPost | null> => {
-    if (lookingUpPhones || postIds.length === 0) return null;
-    if (postIds.length > 25) {
-      toast('Select up to 25 Qualified posts per phone lookup.', 'error');
-      return null;
-    }
+    const uniqueIds = Array.from(new Set(postIds));
+    const freshIds = uniqueIds.filter(
+      (id) =>
+        !activePhoneLookupIdsRef.current.has(id) && !queuedPhoneLookupIdsRef.current.has(id),
+    );
 
-    setLookingUpPhones(true);
-    const { data, error } = await supabase.functions.invoke('apify-phone-lookup', {
-      body: { postIds },
-    });
-    setLookingUpPhones(false);
-
-    if (error) {
-      let msg = error.message;
-      try {
-        const ctx = (error as { context?: Response }).context;
-        if (ctx) {
-          const parsed = (await ctx.json().catch(() => null)) as { error?: string } | null;
-          if (parsed?.error) msg = parsed.error;
-        }
-      } catch {
-        // Ignore parse failures
+    if (freshIds.length === 0) {
+      if (uniqueIds.length === 1) {
+        const existingId = uniqueIds[0];
+        return new Promise((resolve) => {
+          const existing = phoneLookupResolversRef.current.get(existingId) ?? [];
+          phoneLookupResolversRef.current.set(existingId, [...existing, resolve]);
+        });
       }
-      toast(msg, 'error');
-      return null;
+      return Promise.resolve(null);
     }
 
-    const res = (data ?? {}) as {
-      ok?: boolean;
-      checked?: number;
-      found?: number;
-      notFound?: number;
-      movedNotFound?: number;
-      skippedNotQualified?: number;
-      skippedNoLocation?: number;
-      errors?: number;
-      error?: string;
-      message?: string;
-      results?: Array<{
-        id: number;
-        phone_lookup_status: PhoneLookupStatus;
-        phone_lookup_results: RawPostPhoneCandidate[];
-        phone_lookup_at: string;
-        phone_lookup_error: string | null;
-        section: RawPostSection;
-        movedToNotFound: boolean;
-      }>;
-    };
-
-    const outcomeById = new Map((res.results ?? []).map((item) => [item.id, item]));
-    let updatedTarget: RawPost | null = null;
-
-    if (outcomeById.size > 0) {
-      queryClient.setQueriesData<{ rows: RawPost[]; total: number | null }>(
-        { queryKey: ['raw_posts_list', activeSection] },
-        (old) =>
-          old
-            ? {
-                ...old,
-                rows: old.rows
-                  .map((r) => {
-                    const upd = outcomeById.get(r.id);
-                    return upd
-                      ? {
-                          ...r,
-                          phone_lookup_status: upd.phone_lookup_status,
-                          phone_lookup_results: upd.phone_lookup_results,
-                          phone_lookup_at: upd.phone_lookup_at,
-                          phone_lookup_error: upd.phone_lookup_error,
-                          section: upd.section,
-                        }
-                      : r;
-                  })
-                  .filter((r) => r.section === activeSection),
-              }
-            : old,
-      );
-
-      setDrawerPost((prev) => {
-        if (!prev) return prev;
-        const upd = outcomeById.get(prev.id);
-        if (!upd) return prev;
-        const nextPost = {
-          ...prev,
-          phone_lookup_status: upd.phone_lookup_status,
-          phone_lookup_results: upd.phone_lookup_results,
-          phone_lookup_at: upd.phone_lookup_at,
-          phone_lookup_error: upd.phone_lookup_error,
-          section: upd.section,
-        };
-        if (postIds.length === 1 && prev.id === postIds[0]) {
-          updatedTarget = nextPost;
-        }
-        return nextPost;
-      });
-
-      setConvertPost((prev) => {
-        if (!prev) return prev;
-        const upd = outcomeById.get(prev.id);
-        if (!upd) return prev;
-        const nextPost = {
-          ...prev,
-          phone_lookup_status: upd.phone_lookup_status,
-          phone_lookup_results: upd.phone_lookup_results,
-          phone_lookup_at: upd.phone_lookup_at,
-          phone_lookup_error: upd.phone_lookup_error,
-          section: upd.section,
-        };
-        if (postIds.length === 1 && prev.id === postIds[0]) {
-          updatedTarget = nextPost;
-        }
-        return nextPost;
-      });
-    }
-
-    if (res.error) {
-      toast(res.error, 'error');
-    } else if ((res.checked ?? 0) === 0 && res.message) {
-      toast(res.message);
-    } else {
-      const notFoundCount = res.notFound ?? res.movedNotFound ?? 0;
-      const parts = [
-        `Checked ${res.checked ?? 0}`,
-        `${res.found ?? 0} with wireless`,
-        `${notFoundCount} not found`,
-      ];
-      if (res.skippedNotQualified) parts.push(`${res.skippedNotQualified} not Qualified`);
-      if (res.skippedNoLocation) parts.push(`${res.skippedNoLocation} missing US state/ZIP`);
-      if (res.errors) parts.push(`${res.errors} failed`);
-      toast(parts.join(' · '), { tone: res.errors ? 'error' : 'default' });
+    if (freshIds.length > 25) {
+      toast('Select up to 25 Qualified posts per phone lookup.', 'error');
+      return Promise.resolve(null);
     }
 
     if (fromSelection) {
       setSelectedIds(new Set());
     }
-    void queryClient.invalidateQueries({ queryKey: ['raw_posts_list'] });
-    void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
-    void queryClient.invalidateQueries({ queryKey: ['raw_post_section_history'] });
-    void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
-    return updatedTarget;
+
+    const alreadyBusy =
+      phoneLookupWorkerRunningRef.current ||
+      activePhoneLookupIdsRef.current.size > 0 ||
+      queuedPhoneLookupIdsRef.current.size > 0;
+
+    for (const id of freshIds) {
+      queuedPhoneLookupIdsRef.current.add(id);
+    }
+    phoneLookupQueueRef.current.push({ postIds: freshIds, fromSelection });
+    syncPhoneLookupSets();
+
+    if (alreadyBusy) {
+      const queuedCount = queuedPhoneLookupIdsRef.current.size;
+      toast(
+        freshIds.length === 1
+          ? `Added to phone lookup queue (${queuedCount} waiting)`
+          : `Added ${freshIds.length} leads to phone lookup queue (${queuedCount} waiting)`,
+      );
+    }
+
+    const waiterPromise: Promise<RawPost | null> =
+      freshIds.length === 1
+        ? new Promise((resolve) => {
+            const targetId = freshIds[0];
+            const existing = phoneLookupResolversRef.current.get(targetId) ?? [];
+            phoneLookupResolversRef.current.set(targetId, [...existing, resolve]);
+          })
+        : Promise.resolve(null);
+
+    void drainPhoneLookupQueue();
+    return waiterPromise;
   };
 
   const columns = useMemo<ColumnDef<RawPost, unknown>[]>(
@@ -853,12 +981,29 @@ export function RawPostsPage() {
             row.original.status === 'Qualified'
               ? extractUsPhonesFromText(row.original.post_text)
               : [];
+          const rowLookupState = getPhoneLookupState(row.original.id);
           return (
             <div className="flex items-center justify-between gap-1.5 min-w-0">
               <span className="font-medium text-[var(--text)] truncate">
                 {row.original.name || '—'}
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
+                {rowLookupState === 'active' && (
+                  <span
+                    title="Finding phone number right now"
+                    className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]"
+                  >
+                    Finding…
+                  </span>
+                )}
+                {rowLookupState === 'queued' && (
+                  <span
+                    title="Waiting in phone lookup queue"
+                    className="font-mono-tabular text-[11px] text-[var(--muted)]"
+                  >
+                    Queued
+                  </span>
+                )}
                 {textPhones.length > 0 && (
                   <button
                     type="button"
@@ -1092,7 +1237,7 @@ export function RawPostsPage() {
         ),
       },
     ],
-    [copyText, handleStatusChange],
+    [copyText, getPhoneLookupState, handleStatusChange],
   );
 
   const selectedArray = useMemo(() => Array.from(selectedIds).map(Number), [selectedIds]);
@@ -1107,6 +1252,12 @@ export function RawPostsPage() {
         .map((r) => r.id),
     [selectedRows],
   );
+  const readySelectedQualifiedIds = useMemo(
+    () => selectedQualifiedIds.filter((id) => getPhoneLookupState(id) === 'idle'),
+    [getPhoneLookupState, selectedQualifiedIds],
+  );
+  const anyPhoneLookupRunning =
+    activePhoneLookupIds.size > 0 || queuedPhoneLookupIds.size > 0;
 
   const activeFiltersCount = [
     statusFilter,
@@ -1140,8 +1291,15 @@ export function RawPostsPage() {
           </span>
         </div>
 
-        {autoStatus && (
-          <div className="font-mono-tabular text-[12px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {anyPhoneLookupRunning && (
+            <span className="font-mono-tabular text-[12px] text-[var(--accent)]">
+              Phones: {activePhoneLookupIds.size} finding
+              {queuedPhoneLookupIds.size > 0 ? ` · ${queuedPhoneLookupIds.size} queued` : ''}
+            </span>
+          )}
+          {autoStatus && (
+            <div className="font-mono-tabular text-[12px]">
             {autoStatus.disabled_by_failures ? (
               <span className="font-medium" style={{ color: 'var(--status-brick)' }}>
                 Auto AI paused after repeated failures
@@ -1183,6 +1341,7 @@ export function RawPostsPage() {
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* Section Tabs */}
@@ -1280,19 +1439,29 @@ export function RawPostsPage() {
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={lookingUpPhones || selectedQualifiedIds.length === 0}
+                disabled={readySelectedQualifiedIds.length === 0}
                 title={
                   selectedQualifiedIds.length === 0
                     ? 'Select Qualified (non-duplicate) posts to find wireless phones'
-                    : 'Run TruePeopleSearch lookup on selected Qualified posts'
+                    : readySelectedQualifiedIds.length === 0
+                      ? 'Selected posts are already in the phone lookup queue'
+                      : anyPhoneLookupRunning
+                        ? 'Add selected Qualified posts to phone lookup queue'
+                        : 'Run TruePeopleSearch lookup on selected Qualified posts'
                 }
-                onClick={() => void handleRunPhoneLookup(selectedQualifiedIds, true)}
+                onClick={() => void handleRunPhoneLookup(readySelectedQualifiedIds, true)}
               >
                 <Phone size={13} strokeWidth={1.5} />
                 <span>
-                  {lookingUpPhones
-                    ? 'Finding phones…'
-                    : `Find Phones (${selectedQualifiedIds.length})`}
+                  {readySelectedQualifiedIds.length > 0
+                    ? anyPhoneLookupRunning
+                      ? `Queue Phones (${readySelectedQualifiedIds.length})`
+                      : `Find Phones (${readySelectedQualifiedIds.length})`
+                    : selectedQualifiedIds.some((id) => getPhoneLookupState(id) === 'active')
+                      ? 'Finding phones…'
+                      : selectedQualifiedIds.some((id) => getPhoneLookupState(id) === 'queued')
+                        ? 'Queued…'
+                        : 'Find Phones (0)'}
                 </span>
               </Button>
 
@@ -1767,23 +1936,28 @@ export function RawPostsPage() {
                   Duplicate details
                 </Button>
               )}
-              {drawerPost.status === 'Qualified' && !drawerPost.duplicate_detected && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={lookingUpPhones}
-                  onClick={() => void handleRunPhoneLookup([drawerPost.id])}
-                >
-                  <Phone size={13} strokeWidth={1.5} />
-                  <span>
-                    {lookingUpPhones
-                      ? 'Finding…'
-                      : drawerPost.phone_lookup_status === 'idle'
-                        ? 'Find Phones'
-                        : 'Re-check Phones'}
-                  </span>
-                </Button>
-              )}
+              {drawerPost.status === 'Qualified' && !drawerPost.duplicate_detected && (() => {
+                const drawerLookupState = getPhoneLookupState(drawerPost.id);
+                return (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={drawerLookupState !== 'idle'}
+                    onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                  >
+                    <Phone size={13} strokeWidth={1.5} />
+                    <span>
+                      {drawerLookupState === 'active'
+                        ? 'Finding…'
+                        : drawerLookupState === 'queued'
+                          ? 'Queued…'
+                          : drawerPost.phone_lookup_status === 'idle'
+                            ? 'Find Phones'
+                            : 'Re-check Phones'}
+                    </span>
+                  </Button>
+                );
+              })()}
               <Button
                 size="sm"
                 variant="secondary"
@@ -1929,35 +2103,59 @@ export function RawPostsPage() {
                     : 'Only Qualified posts can run TruePeopleSearch lookup.'}
                 </div>
               ) : drawerPost.phone_lookup_status === 'idle' ? (
-                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
-                  <span>Not looked up yet.</span>
-                  <button
-                    type="button"
-                    disabled={lookingUpPhones}
-                    onClick={() => void handleRunPhoneLookup([drawerPost.id])}
-                    className="text-[12px] text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
-                  >
-                    {lookingUpPhones ? 'Finding…' : 'Find Wireless Phones'}
-                  </button>
-                </div>
+                (() => {
+                  const drawerLookupState = getPhoneLookupState(drawerPost.id);
+                  return (
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
+                      <span>
+                        {drawerLookupState === 'active'
+                          ? 'Finding wireless phones…'
+                          : drawerLookupState === 'queued'
+                            ? 'Queued for lookup…'
+                            : 'Not looked up yet.'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={drawerLookupState !== 'idle'}
+                        onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                        className="text-[12px] text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        {drawerLookupState === 'active'
+                          ? 'Finding…'
+                          : drawerLookupState === 'queued'
+                            ? 'Queued…'
+                            : 'Find Wireless Phones'}
+                      </button>
+                    </div>
+                  );
+                })()
               ) : drawerPost.phone_lookup_status === 'not_found' ? (
                 <div className="text-[12px] text-[var(--muted)]">
                   No wireless numbers found.
                 </div>
               ) : drawerPost.phone_lookup_status === 'error' ? (
-                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--status-brick)]">
-                  <span className="truncate" title={drawerPost.phone_lookup_error || undefined}>
-                    {drawerPost.phone_lookup_error || 'Lookup failed'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={lookingUpPhones}
-                    onClick={() => void handleRunPhoneLookup([drawerPost.id])}
-                    className="shrink-0 text-[var(--accent)] hover:underline cursor-pointer"
-                  >
-                    Retry
-                  </button>
-                </div>
+                (() => {
+                  const drawerLookupState = getPhoneLookupState(drawerPost.id);
+                  return (
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--status-brick)]">
+                      <span className="truncate" title={drawerPost.phone_lookup_error || undefined}>
+                        {drawerPost.phone_lookup_error || 'Lookup failed'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={drawerLookupState !== 'idle'}
+                        onClick={() => void handleRunPhoneLookup([drawerPost.id])}
+                        className="shrink-0 text-[var(--accent)] hover:underline disabled:opacity-50 cursor-pointer"
+                      >
+                        {drawerLookupState === 'active'
+                          ? 'Finding…'
+                          : drawerLookupState === 'queued'
+                            ? 'Queued…'
+                            : 'Retry'}
+                      </button>
+                    </div>
+                  );
+                })()
               ) : (drawerPost.phone_lookup_results?.length ?? 0) === 0 ? (
                 <div className="text-[12px] text-[var(--muted)]">No wireless numbers found.</div>
               ) : (
@@ -2233,7 +2431,7 @@ export function RawPostsPage() {
           }
         }}
         onLookupPhones={(p) => handleRunPhoneLookup([p.id])}
-        lookingUpPhones={lookingUpPhones}
+        phoneLookupState={convertPost ? getPhoneLookupState(convertPost.id) : 'idle'}
         onNumberNotFound={async (p) => {
           await handleMoveToSection([p.id], 'Number Not Found');
         }}
