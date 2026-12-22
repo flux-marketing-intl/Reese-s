@@ -8,9 +8,11 @@ export function formatDateTime(value: string | null | undefined): string {
   const day = String(d.getDate()).padStart(2, '0');
   const month = MONTHS[d.getMonth()];
   const year = d.getFullYear();
-  const hours = String(d.getHours()).padStart(2, '0');
+  const rawHours = d.getHours();
+  const period = rawHours >= 12 ? 'PM' : 'AM';
+  const hours = rawHours % 12 || 12;
   const mins = String(d.getMinutes()).padStart(2, '0');
-  return `${day} ${month} ${year}, ${hours}:${mins}`;
+  return `${day} ${month} ${year}, ${hours}:${mins} ${period}`;
 }
 
 export function formatRelativeTime(value: string | null | undefined): string {

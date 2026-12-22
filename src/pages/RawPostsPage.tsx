@@ -972,7 +972,7 @@ export function RawPostsPage() {
         id: 'posted_at',
         accessorKey: 'posted_at',
         header: 'Posted D&T',
-        size: 150,
+        size: 175,
         cell: ({ row }) => (
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
             {formatDateTime(row.original.posted_at)}
@@ -983,7 +983,7 @@ export function RawPostsPage() {
         id: 'captured_at',
         accessorKey: 'captured_at',
         header: 'Captured D&T',
-        size: 150,
+        size: 175,
         cell: ({ row }) => (
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
             {formatDateTime(row.original.captured_at)}
@@ -1022,7 +1022,7 @@ export function RawPostsPage() {
         id: 'section_changed_at',
         accessorKey: 'section_changed_at',
         header: 'Moved At',
-        size: 150,
+        size: 175,
         cell: ({ row }) => (
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
             {formatDateTime(row.original.section_changed_at)}

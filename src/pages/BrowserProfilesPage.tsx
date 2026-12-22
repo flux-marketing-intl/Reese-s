@@ -652,7 +652,7 @@ export function BrowserProfilesPage() {
         id: 'created_at',
         accessorKey: 'created_at',
         header: 'Added Date',
-        size: 145,
+        size: 175,
         cell: ({ row }) => (
           <span className="font-mono-tabular text-[12px] text-[var(--muted)] block truncate">
             {formatDateTime(row.original.created_at)}
@@ -663,7 +663,7 @@ export function BrowserProfilesPage() {
         id: 'last_launched_at',
         accessorKey: 'last_launched_at',
         header: 'Last Launched',
-        size: 190,
+        size: 215,
         cell: ({ row }) => {
           const p = row.original;
           if (!p.last_launched_at) {

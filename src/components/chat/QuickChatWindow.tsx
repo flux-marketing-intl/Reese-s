@@ -53,7 +53,7 @@ function dayLabel(iso: string): string {
 }
 
 function timeLabel(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
 function ProtocolLabel({ protocol }: { protocol: ChatProtocol }) {
