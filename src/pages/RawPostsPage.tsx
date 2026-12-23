@@ -8,8 +8,6 @@ import * as Popover from '@radix-ui/react-popover';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   ExternalLink,
   Filter,
@@ -41,7 +39,6 @@ import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
 import { PostPicturesGallery } from '../components/ui/PostPicturesGallery';
 import { StatusDot } from '../components/ui/StatusDot';
-import { IntakeOverview } from '../components/raw-posts/IntakeOverview';
 import { RAW_POST_PAGE_SIZE, useRawPostList } from '../components/raw-posts/useRawPostList';
 import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
 import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetailsDialog';
@@ -1210,7 +1207,6 @@ export function RawPostsPage() {
     ? postsQuery.data?.total
     : summary?.sections?.[activeSection] ?? postsQuery.data?.total;
   const totalRows = knownTotal ?? rows.length;
-  const drawerIndex = drawerPost ? rows.findIndex((post) => post.id === drawerPost.id) : -1;
 
   useEffect(() => {
     if (knownTotal == null) return;
@@ -1228,25 +1224,22 @@ export function RawPostsPage() {
     setDrawerPost(post);
   };
 
-  const selectCaptureDay = (date: string) => {
-    const next = dateFrom === date && dateTo === date ? '' : date;
-    setDateFrom(next);
-    setDateTo(next);
-    resetPage();
-  };
-
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
-      <IntakeOverview
-        section={activeSection}
-        onSectionChange={setActiveSection}
-        summary={summary}
-        summaryError={summaryQuery.isError}
-        onRetry={() => void summaryQuery.refetch()}
-        onDaySelect={selectCaptureDay}
-        selectedDay={dateFrom === dateTo ? dateFrom : null}
-        status={
-          <>
+      {/* Page Header */}
+      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
+            Raw Posts
+          </h1>
+          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+            {summary
+              ? `${summary.total.toLocaleString()} posts · ${summary.captured_today.toLocaleString()} captured today`
+              : 'Loading counts...'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {anyPhoneLookupRunning && (
             <span className="font-mono-tabular text-[12px] text-[var(--accent)]">
               Phones: {activePhoneLookupIds.size} finding
@@ -1296,9 +1289,47 @@ export function RawPostsPage() {
             )}
           </div>
         )}
-          </>
-        }
-      />
+        </div>
+      </div>
+
+      {/* Section Tabs */}
+      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-5 min-w-max">
+          {RAW_POST_SECTIONS.map((sec) => {
+            const isActive = activeSection === sec;
+            const count = summary?.sections?.[sec];
+            return (
+              <button
+                key={sec}
+                role="tab"
+                type="button"
+                aria-selected={isActive}
+                onClick={() => setActiveSection(sec)}
+                className={`relative flex items-center gap-1.5 py-2.5 max-md:min-h-[44px] text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
+                  isActive
+                    ? 'font-semibold text-[var(--accent)]'
+                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                <span>{sec}</span>
+                <span
+                  className={`font-mono-tabular text-[11.5px] ${
+                    isActive ? 'text-[var(--accent)]/80' : 'text-[var(--muted)]'
+                  }`}
+                >
+                  {count !== undefined ? count.toLocaleString() : '—'}
+                </span>
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Toolbar OR Bulk Action Bar */}
       <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
@@ -1410,7 +1441,7 @@ export function RawPostsPage() {
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0 max-md:contents">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
               <div className="relative w-full sm:w-64">
                 <Search
                   size={14}
@@ -1468,18 +1499,6 @@ export function RawPostsPage() {
                         </button>
                       )}
                     </div>
-                    {filterOptionsQuery.isLoading && (
-                      <p role="status" className="text-[var(--muted)]">Loading filter options…</p>
-                    )}
-                    {filterOptionsQuery.isError && (
-                      <button
-                        type="button"
-                        className="text-[var(--accent)] underline underline-offset-2 cursor-pointer"
-                        onClick={() => void filterOptionsQuery.refetch()}
-                      >
-                        Filter options unavailable. Retry
-                      </button>
-                    )}
 
                     <div>
                       <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Status</label>
@@ -1686,7 +1705,7 @@ export function RawPostsPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 max-md:contents">
+            <div className="flex items-center gap-1.5">
               <ColumnVisibilityMenu
                 columns={COLUMN_OPTIONS}
                 visibility={columnVisibility}
@@ -1922,30 +1941,6 @@ export function RawPostsPage() {
       >
         {drawerPost && (
           <>
-            {drawerIndex >= 0 && (
-              <div className="intake-review-nav" aria-label="Review posts in this page">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={drawerIndex === 0}
-                  onClick={() => openPost(rows[drawerIndex - 1])}
-                >
-                  <ChevronLeft size={15} aria-hidden="true" /> Previous
-                </Button>
-                <span aria-live="polite">
-                  {drawerIndex + 1} / {rows.length}
-                </span>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={drawerIndex === rows.length - 1}
-                  onClick={() => openPost(rows[drawerIndex + 1])}
-                >
-                  Next <ChevronRight size={15} aria-hidden="true" />
-                </Button>
-              </div>
-            )}
-
             {/* Quick Controls */}
             <div className="grid grid-cols-2 gap-3 pb-4 border-b border-[var(--hairline)]">
               <div>
