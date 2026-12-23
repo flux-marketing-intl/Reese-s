@@ -227,7 +227,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   >
                     <div className="min-w-0">
                       <div className="truncate text-[13px] font-medium">
-                        {tech.tech_name} {tech.business_name ? `· ${tech.business_name}` : ''}
+                        {[tech.tech_name, tech.business_name].filter(Boolean).join(' · ')}
                       </div>
                       <div className="truncate font-mono-tabular text-[11.5px] text-[var(--muted)]">
                         {tech.phone_number} {tech.area ? `· ${tech.area}` : ''} {tech.service ? `· ${tech.service}` : ''}

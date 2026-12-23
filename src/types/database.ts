@@ -193,6 +193,7 @@ export interface Technician {
   id: number;
   tech_name: string;
   business_name: string;
+  business_link: string | null;
   phone_number: string;
   area: string;
   service: string;

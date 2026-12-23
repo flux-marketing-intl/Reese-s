@@ -42,6 +42,14 @@ const COLUMN_OPTIONS = [
   { id: 'remarks', label: 'Remarks' },
 ];
 
+const IMPORT_COLUMNS = [
+  { id: 'business_name', label: 'Business Name' },
+  { id: 'phone_number', label: 'Phone Number' },
+  { id: 'area', label: 'Location' },
+  { id: 'service', label: 'Services' },
+  { id: 'business_link', label: 'Business Link' },
+];
+
 function RemarksCell({
   tech,
   justSaved,
@@ -93,6 +101,7 @@ function RemarksCell({
 
 export function TechniciansPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const showImports = searchParams.get('view') === 'imports';
   const { isAdmin, profile } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -116,6 +125,8 @@ export function TechniciansPage() {
   const [savingRemarksId, setSavingRemarksId] = useState<number | null>(null);
   const [drawerRemarks, setDrawerRemarks] = useState('');
 
+  const directoryGrid = useGridPreferences('technicians', COLUMN_OPTIONS.map((c) => c.id));
+  const importsGrid = useGridPreferences('technician_imports', IMPORT_COLUMNS.map((c) => c.id));
   const {
     density,
     toggleDensity,
@@ -125,10 +136,23 @@ export function TechniciansPage() {
     setColumnOrder,
     columnSizing,
     setColumnSizing,
-  } = useGridPreferences(
-    'technicians',
-    COLUMN_OPTIONS.map((c) => c.id),
-  );
+  } = showImports ? importsGrid : directoryGrid;
+
+  const changeView = (imports: boolean) => {
+    const next = new URLSearchParams(searchParams);
+    if (imports) next.set('view', 'imports');
+    else next.delete('view');
+    next.delete('openId');
+    setSearchParams(next);
+  };
+
+  useEffect(() => {
+    setPage(1);
+    setSorting([{ id: 'created_at', desc: true }]);
+    setAreaFilter('');
+    setServiceFilter('');
+    setActiveRowId(null);
+  }, [showImports]);
 
   useEffect(() => {
     if (searchParams.get('action') === 'new') {
@@ -165,10 +189,12 @@ export function TechniciansPage() {
   });
 
   const techsQuery = useQuery<{ rows: Technician[]; total: number }>({
-    queryKey: ['technicians_list', debouncedSearch, areaFilter, serviceFilter, page, sorting],
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
+    queryKey: ['technicians_list', showImports, debouncedSearch, areaFilter, serviceFilter, page, sorting],
+    placeholderData: (previous, query) =>
+      query?.queryKey[1] === showImports ? keepPreviousData(previous) : undefined,
+    queryFn: async ({ signal }) => {
       let query = supabase.from('technicians').select('*', { count: 'exact' });
+      query = showImports ? query.not('business_link', 'is', null) : query.is('business_link', null);
 
       if (areaFilter) query = query.eq('area', areaFilter);
       if (serviceFilter) query = query.eq('service', serviceFilter);
@@ -188,7 +214,7 @@ export function TechniciansPage() {
       const to = from + PAGE_SIZE - 1;
       query = query.range(from, to);
 
-      const { data, count, error } = await query;
+      const { data, count, error } = await query.abortSignal(signal);
       if (error) throw error;
       return { rows: (data ?? []) as Technician[], total: count ?? 0 };
     },
@@ -456,10 +482,37 @@ export function TechniciansPage() {
           />
         ),
       },
+      {
+        id: 'business_link',
+        accessorKey: 'business_link',
+        header: 'Business Link',
+        size: 225,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const link = row.original.business_link;
+          return link ? (
+            <a
+              href={link}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => event.stopPropagation()}
+              className="inline-flex items-center gap-1.5 max-w-full text-[var(--accent)] hover:underline"
+            >
+              <span className="truncate">{formatShortUrl(link)}</span>
+              <ExternalLink aria-hidden="true" size={13} className="shrink-0" />
+            </a>
+          ) : null;
+        },
+      },
     ],
     [copyText, handleSaveRemarks, savedIndicatorId],
   );
 
+  const visibleColumnOptions = showImports ? IMPORT_COLUMNS : COLUMN_OPTIONS;
+  const visibleColumns = useMemo(() => visibleColumnOptions.map(({ id, label }) => ({
+    ...columns.find((column) => column.id === id)!,
+    header: label,
+  })), [columns, visibleColumnOptions]);
   const rows = techsQuery.data?.rows ?? [];
   const totalRows = techsQuery.data?.total ?? 0;
   const activeFiltersCount = [areaFilter, serviceFilter].filter(Boolean).length;
@@ -473,11 +526,13 @@ export function TechniciansPage() {
             Technicians
           </h1>
           <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
-            {`${totalRows.toLocaleString()} technicians · ${(filterOptionsQuery.data?.areas ?? []).length} areas`}
+            {showImports
+              ? `${totalRows.toLocaleString()} imported businesses`
+              : `${totalRows.toLocaleString()} technicians · ${(filterOptionsQuery.data?.areas ?? []).length} areas`}
           </span>
         </div>
 
-        <Button
+        {!showImports && <Button
           size="sm"
           variant="primary"
           onClick={() => {
@@ -487,6 +542,15 @@ export function TechniciansPage() {
         >
           <Plus size={14} strokeWidth={1.75} />
           <span>Add Technician</span>
+        </Button>}
+      </div>
+
+      <div className="shrink-0 flex items-center gap-2 px-4 md:px-6 pb-2" role="group" aria-label="Technician sections">
+        <Button size="sm" variant={showImports ? 'ghost' : 'secondary'} aria-pressed={!showImports} onClick={() => changeView(false)}>
+          Directory
+        </Button>
+        <Button size="sm" variant={showImports ? 'secondary' : 'ghost'} aria-pressed={showImports} onClick={() => changeView(true)}>
+          Extension Imports
         </Button>
       </div>
 
@@ -504,8 +568,8 @@ export function TechniciansPage() {
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, business, remarks (/)"
-              aria-label="Search technicians"
+              placeholder={showImports ? 'Search imported businesses (/)' : 'Search name, business, remarks (/)'}
+              aria-label={showImports ? 'Search imported businesses' : 'Search technicians'}
               className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] pl-8 pr-2.5 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] transition-ui hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
             />
           </div>
@@ -530,7 +594,7 @@ export function TechniciansPage() {
                 style={{ boxShadow: 'var(--shadow-float)' }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--text)]">Filter Technicians</span>
+                  <span className="font-semibold text-[var(--text)]">{showImports ? 'Filter imports' : 'Filter Technicians'}</span>
                   {activeFiltersCount > 0 && (
                     <button
                       type="button"
@@ -547,7 +611,7 @@ export function TechniciansPage() {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Area</label>
+                  <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">{showImports ? 'Location' : 'Area'}</label>
                   <select
                     value={areaFilter}
                     onChange={(e) => {
@@ -644,7 +708,7 @@ export function TechniciansPage() {
 
         <div className="flex items-center gap-1.5">
           <ColumnVisibilityMenu
-            columns={COLUMN_OPTIONS}
+            columns={visibleColumnOptions}
             visibility={columnVisibility}
             onChange={setColumnVisibility}
           />
@@ -665,7 +729,7 @@ export function TechniciansPage() {
       {/* Data Grid */}
       <DataGrid
         data={rows}
-        columns={columns}
+        columns={visibleColumns}
         density={density}
         sorting={sorting}
         onSortingChange={(updater) => {
@@ -688,7 +752,9 @@ export function TechniciansPage() {
         loading={techsQuery.isLoading}
         error={techsQuery.isError ? (techsQuery.error as Error).message : null}
         onRetry={() => void techsQuery.refetch()}
-        emptyMessage="No technicians match the current filters."
+        emptyMessage={showImports && !searchInput.trim() && !activeFiltersCount
+          ? 'Businesses sent from Cherry Pie will appear here.'
+          : showImports ? 'No imported businesses match the current filters.' : 'No technicians match the current filters.'}
         emptyActionLabel={
           searchInput.trim() || areaFilter || serviceFilter ? 'Reset search & filters' : undefined
         }
@@ -707,15 +773,15 @@ export function TechniciansPage() {
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-[13px] text-[var(--text)] truncate">
-                {tech.tech_name}
+                {showImports ? tech.business_name : tech.tech_name}
               </span>
-              <span className="text-[12px] text-[var(--muted)] truncate shrink-0">
+              <span className="max-w-[45%] text-[12px] text-[var(--muted)] truncate shrink-0">
                 {tech.service || '—'}
               </span>
             </div>
             <div className="mt-1 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[12px] text-[var(--muted)] min-w-0 truncate">
-                {tech.business_name && <span className="truncate">{tech.business_name}</span>}
+                {!showImports && tech.business_name && <span className="truncate">{tech.business_name}</span>}
                 {tech.phone_number && (
                   <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
                 )}
@@ -730,6 +796,17 @@ export function TechniciansPage() {
                 </div>
               )}
             </div>
+            {showImports && tech.business_link && (
+              <a
+                href={tech.business_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => event.stopPropagation()}
+                className="mt-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline"
+              >
+                Business Link <ExternalLink aria-hidden="true" size={12} />
+              </a>
+            )}
           </div>
         )}
       />
@@ -755,8 +832,8 @@ export function TechniciansPage() {
             setSearchParams(next, { replace: true });
           }
         }}
-        title={drawerTech?.tech_name || 'Technician'}
-        subtitle={drawerTech?.business_name || drawerTech?.service || undefined}
+        title={drawerTech?.tech_name || drawerTech?.business_name || 'Technician'}
+        subtitle={drawerTech?.tech_name ? drawerTech.business_name || drawerTech.service : drawerTech?.service}
         headerActions={
           drawerTech && (
             <>
@@ -788,6 +865,21 @@ export function TechniciansPage() {
         {drawerTech && (
           <>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[12.5px] pb-3 border-b border-[var(--hairline)]">
+              {drawerTech.business_link && (
+                <div className="col-span-2">
+                  <dt className="text-[11px] text-[var(--muted)]">Business Link</dt>
+                  <dd>
+                    <a
+                      href={drawerTech.business_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[var(--accent)] hover:underline break-all"
+                    >
+                      {formatShortUrl(drawerTech.business_link)}
+                    </a>
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-[11px] text-[var(--muted)]">Business Name</dt>
                 <dd>{drawerTech.business_name || '—'}</dd>

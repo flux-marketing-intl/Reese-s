@@ -48,8 +48,12 @@ export function TechnicianDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!techName.trim()) {
+    if (!technician?.business_link && !techName.trim()) {
       setError('Technician name is required.');
+      return;
+    }
+    if (technician?.business_link && !businessName.trim()) {
+      setError('Business name is required.');
       return;
     }
 
@@ -113,7 +117,7 @@ export function TechnicianDialog({
                 </label>
                 <Input
                   autoFocus
-                  required
+                  required={!technician?.business_link}
                   value={techName}
                   onChange={(e) => setTechName(e.target.value)}
                   placeholder="Carlos Delgado"
@@ -124,6 +128,7 @@ export function TechnicianDialog({
                   Business Name
                 </label>
                 <Input
+                  required={Boolean(technician?.business_link)}
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
                   placeholder="Delgado Plumbing"

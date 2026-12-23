@@ -2,3 +2,6 @@
 # that verify their own caller credentials inside the function.
 [functions.chat-connector]
 verify_jwt = false
+
+[functions.ingest-technician-business]
+verify_jwt = false
