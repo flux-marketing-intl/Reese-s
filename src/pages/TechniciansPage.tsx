@@ -25,12 +25,14 @@ import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { QuickChatButton } from '../components/chat/QuickChatButton';
 import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { Button, Textarea } from '../components/ui/Primitives';
 import { TechnicianDialog } from '../components/technicians/TechnicianDialog';
 import { SERVICE_CATEGORIES } from '../data/service-options';
 import type { Technician } from '../types/database';
 
 const PAGE_SIZE = 200;
+const EMPTY_SELECTION = new Set<number | string>();
 
 const COLUMN_OPTIONS = [
   { id: 'tech_name', label: 'Tech Name' },
@@ -120,6 +122,16 @@ export function TechniciansPage() {
   const [editingTech, setEditingTech] = useState<Technician | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Technician | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [importSelection, setImportSelection] = useState<{ scope: string; ids: Set<number | string> }>();
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<number[]>([]);
+  const [deletingImports, setDeletingImports] = useState(false);
+  const [selectingAll, setSelectingAll] = useState(false);
+  const selectAllRequest = useRef<AbortController | null>(null);
+
+  const searchTerm = debouncedSearch.replace(/[,()]/g, '');
+  const selectionScope = JSON.stringify([showImports, debouncedSearch, areaFilter, serviceFilter]);
+  const canSelectImports = showImports && isAdmin;
+  const selectedImports = importSelection?.scope === selectionScope ? importSelection.ids : EMPTY_SELECTION;
 
   const [savedIndicatorId, setSavedIndicatorId] = useState<number | null>(null);
   const [savingRemarksId, setSavingRemarksId] = useState<number | null>(null);
@@ -153,6 +165,12 @@ export function TechniciansPage() {
     setServiceFilter('');
     setActiveRowId(null);
   }, [showImports]);
+
+  useEffect(() => {
+    setImportSelection(undefined);
+    setSelectingAll(false);
+    return () => selectAllRequest.current?.abort();
+  }, [selectionScope]);
 
   useEffect(() => {
     if (searchParams.get('action') === 'new') {
@@ -200,9 +218,8 @@ export function TechniciansPage() {
       if (serviceFilter) query = query.eq('service', serviceFilter);
 
       if (debouncedSearch) {
-        const escaped = debouncedSearch.replace(/[,()]/g, '');
         query = query.or(
-          `tech_name.ilike.%${escaped}%,business_name.ilike.%${escaped}%,phone_number.ilike.%${escaped}%,area.ilike.%${escaped}%,service.ilike.%${escaped}%,remarks.ilike.%${escaped}%`,
+          `tech_name.ilike.%${searchTerm}%,business_name.ilike.%${searchTerm}%,phone_number.ilike.%${searchTerm}%,area.ilike.%${searchTerm}%,service.ilike.%${searchTerm}%,remarks.ilike.%${searchTerm}%`,
         );
       }
 
@@ -352,10 +369,62 @@ export function TechniciansPage() {
     }
 
     if (drawerTech?.id === deleteTarget.id) setDrawerTech(null);
+    if (selectedImports.has(deleteTarget.id)) {
+      const remaining = new Set(selectedImports);
+      remaining.delete(deleteTarget.id);
+      setImportSelection({ scope: selectionScope, ids: remaining });
+    }
     setDeleteTarget(null);
     toast('Technician deleted');
     void queryClient.invalidateQueries({ queryKey: ['technicians_list'] });
     void queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] });
+  };
+
+  const handleSelectAllImports = async () => {
+    const controller = new AbortController();
+    selectAllRequest.current?.abort();
+    selectAllRequest.current = controller;
+    setSelectingAll(true);
+    try {
+      const { data, error } = await supabase.rpc('get_technician_import_ids', {
+        p_search: searchTerm,
+        p_area: areaFilter,
+        p_service: serviceFilter,
+      }).abortSignal(controller.signal);
+      if (controller.signal.aborted) return;
+      if (error) throw error;
+      setImportSelection({ scope: selectionScope, ids: new Set<number>(data ?? []) });
+    } catch {
+      if (!controller.signal.aborted) toast('Could not select all imported businesses.', 'error');
+    } finally {
+      if (selectAllRequest.current === controller) {
+        selectAllRequest.current = null;
+        setSelectingAll(false);
+      }
+    }
+  };
+
+  const handleDeleteImports = async () => {
+    if (!isAdmin || !bulkDeleteIds.length || deletingImports) return;
+    setDeletingImports(true);
+    try {
+      const { data, error } = await supabase.rpc('delete_technician_imports', { p_ids: bulkDeleteIds });
+      if (error) throw error;
+      const deleted = Number(data);
+      setBulkDeleteIds([]);
+      setImportSelection(undefined);
+      if (drawerTech && bulkDeleteIds.includes(drawerTech.id)) setDrawerTech(null);
+      if (typeof activeRowId === 'number' && bulkDeleteIds.includes(activeRowId)) setActiveRowId(null);
+      toast(deleted === 1 ? '1 imported business deleted' : `${deleted.toLocaleString()} imported businesses deleted`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['technicians_list'] }),
+        queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] }),
+      ]);
+    } catch {
+      toast('Could not delete the selected imports. Try again.', 'error');
+    } finally {
+      setDeletingImports(false);
+    }
   };
 
   const columns = useMemo<ColumnDef<Technician, unknown>[]>(
@@ -516,6 +585,14 @@ export function TechniciansPage() {
   const rows = techsQuery.data?.rows ?? [];
   const totalRows = techsQuery.data?.total ?? 0;
   const activeFiltersCount = [areaFilter, serviceFilter].filter(Boolean).length;
+  const selectionBusy = selectingAll || deletingImports || techsQuery.isPlaceholderData
+    || searchInput.trim() !== debouncedSearch;
+
+  useEffect(() => {
+    if (!techsQuery.data || techsQuery.isPlaceholderData) return;
+    const lastPage = Math.max(1, Math.ceil(techsQuery.data.total / PAGE_SIZE));
+    if (page > lastPage) setPage(lastPage);
+  }, [page, techsQuery.data, techsQuery.isPlaceholderData]);
 
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
@@ -726,6 +803,44 @@ export function TechniciansPage() {
         </div>
       </div>
 
+      {canSelectImports && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-4 md:px-6 pb-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selectionBusy || !totalRows}
+            onClick={() => void handleSelectAllImports()}
+            title="Select all matching imports across every page"
+          >
+            {selectingAll ? 'Selecting…' : 'Select all'}
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={selectionBusy || !selectedImports.size}
+            onClick={() => setBulkDeleteIds(Array.from(selectedImports, Number))}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            Delete selected
+          </Button>
+          {selectedImports.size > 0 && (
+            <>
+              <span className="text-[12px] text-[var(--muted)]" role="status">
+                {selectedImports.size.toLocaleString()} selected
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={selectingAll || deletingImports}
+                onClick={() => setImportSelection(undefined)}
+              >
+                Clear selection
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Data Grid */}
       <DataGrid
         data={rows}
@@ -742,6 +857,11 @@ export function TechniciansPage() {
         onColumnOrderChange={setColumnOrder}
         columnSizing={columnSizing}
         onColumnSizingChange={setColumnSizing}
+        enableSelection={canSelectImports}
+        selectedIds={canSelectImports ? selectedImports : undefined}
+        onSelectedIdsChange={canSelectImports && !selectionBusy
+          ? (ids) => setImportSelection({ scope: selectionScope, ids })
+          : undefined}
         activeRowId={activeRowId}
         onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
         onOpenRow={(r) => {
@@ -769,44 +889,63 @@ export function TechniciansPage() {
               }
             : undefined
         }
-        renderMobileRow={(tech) => (
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[13px] text-[var(--text)] truncate">
-                {showImports ? tech.business_name : tech.tech_name}
-              </span>
-              <span className="max-w-[45%] text-[12px] text-[var(--muted)] truncate shrink-0">
-                {tech.service || '—'}
-              </span>
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[12px] text-[var(--muted)] min-w-0 truncate">
-                {!showImports && tech.business_name && <span className="truncate">{tech.business_name}</span>}
-                {tech.phone_number && (
-                  <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
-                )}
-                {tech.area && <span className="truncate">· {tech.area}</span>}
+        renderMobileRow={(tech, isSelected) => (
+          <div className="flex items-start gap-2">
+            {canSelectImports && (
+              <label className="-my-2 -ml-2.5 flex h-11 w-11 shrink-0 items-center justify-center" onClick={(event) => event.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  disabled={selectionBusy}
+                  aria-label={`Select ${tech.business_name}`}
+                  onChange={(event) => {
+                    const next = new Set(selectedImports);
+                    if (event.currentTarget.checked) next.add(tech.id);
+                    else next.delete(tech.id);
+                    setImportSelection({ scope: selectionScope, ids: next });
+                  }}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+              </label>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-[13px] text-[var(--text)] truncate">
+                  {showImports ? tech.business_name : tech.tech_name}
+                </span>
+                <span className="max-w-[45%] text-[12px] text-[var(--muted)] truncate shrink-0">
+                  {tech.service || '—'}
+                </span>
               </div>
-              {tech.phone_number && (
-                <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
-                  <QuickChatButton
-                    phone={tech.phone_number}
-                    name={tech.tech_name || tech.business_name}
-                  />
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[12px] text-[var(--muted)] min-w-0 truncate">
+                  {!showImports && tech.business_name && <span className="truncate">{tech.business_name}</span>}
+                  {tech.phone_number && (
+                    <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
+                  )}
+                  {tech.area && <span className="truncate">· {tech.area}</span>}
                 </div>
+                {tech.phone_number && (
+                  <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
+                    <QuickChatButton
+                      phone={tech.phone_number}
+                      name={tech.tech_name || tech.business_name}
+                    />
+                  </div>
+                )}
+              </div>
+              {showImports && tech.business_link && (
+                <a
+                  href={tech.business_link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(event) => event.stopPropagation()}
+                  className="mt-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline"
+                >
+                  Business Link <ExternalLink aria-hidden="true" size={12} />
+                </a>
               )}
             </div>
-            {showImports && tech.business_link && (
-              <a
-                href={tech.business_link}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(event) => event.stopPropagation()}
-                className="mt-1 inline-flex items-center gap-1.5 text-[12px] text-[var(--accent)] hover:underline"
-              >
-                Business Link <ExternalLink aria-hidden="true" size={12} />
-              </a>
-            )}
           </div>
         )}
       />
@@ -990,6 +1129,17 @@ export function TechniciansPage() {
         }}
       />
 
+      <ConfirmDialog
+        open={bulkDeleteIds.length > 0}
+        onOpenChange={(open) => { if (!open) setBulkDeleteIds([]); }}
+        title="Delete imported businesses?"
+        description={`Permanently remove ${bulkDeleteIds.length.toLocaleString()} selected ${bulkDeleteIds.length === 1 ? 'business' : 'businesses'} from Extension Imports.`}
+        confirmLabel="Delete imports"
+        confirmingLabel="Deleting…"
+        busy={deletingImports}
+        onConfirm={handleDeleteImports}
+      />
+
       {/* Admin Delete Confirm Dialog */}
       <Dialog.Root
         open={Boolean(deleteTarget)}
@@ -1008,8 +1158,8 @@ export function TechniciansPage() {
               Delete Technician
             </Dialog.Title>
             <Dialog.Description className="mt-2 text-[13px] leading-relaxed text-[var(--muted)]">
-              Remove <strong className="text-[var(--text)]">{deleteTarget?.tech_name}</strong> from
-              the directory? This action cannot be undone.
+              Remove <strong className="text-[var(--text)]">{deleteTarget?.tech_name || deleteTarget?.business_name}</strong> from
+              {deleteTarget?.business_link ? ' Extension Imports' : ' the directory'}? This action cannot be undone.
             </Dialog.Description>
             <div className="mt-5 flex justify-end gap-2">
               <Dialog.Close asChild>
