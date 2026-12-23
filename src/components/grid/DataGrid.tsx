@@ -203,9 +203,10 @@ export function DataGrid<T extends { id: number | string }>({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (isEditing) return;
+      if (isEditing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
 
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (target?.closest('button, a, [role="button"]')) return;
 
       if (e.key === '/') {
         if (onFocusSearch) {

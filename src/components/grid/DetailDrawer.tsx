@@ -100,9 +100,6 @@ export function DetailDrawer({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {headerActions && (
-                <div className="hidden sm:flex items-center gap-1.5">{headerActions}</div>
-              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -115,7 +112,7 @@ export function DetailDrawer({
           </div>
 
           {headerActions && (
-            <div className="flex sm:hidden flex-wrap items-center gap-1.5 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
               {headerActions}
             </div>
           )}

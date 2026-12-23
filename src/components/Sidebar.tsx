@@ -74,10 +74,10 @@ export function Sidebar({
           `group flex items-center ${
             isCollapsed
               ? 'justify-center px-0 h-10 w-10 mx-auto'
-              : 'gap-2.5 px-3 h-9 max-md:min-h-[44px] w-full'
+              : 'gap-2.5 px-3 h-10 max-md:min-h-[44px] w-full'
           } rounded-lg text-[13px] font-medium no-underline transition-ui whitespace-nowrap ${
             isActive
-              ? 'bg-[var(--surface-selected)] text-[var(--accent)] font-semibold'
+              ? 'nav-current bg-[var(--surface-selected)] text-[var(--accent)] font-semibold'
               : 'text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)]'
           }`
         }
@@ -124,7 +124,7 @@ export function Sidebar({
       <aside
         aria-label="Primary sidebar"
         className={`hidden md:flex h-full shrink-0 flex-col border-r border-[var(--hairline)] bg-[var(--sidebar-bg)] transition-[width] duration-200 ease-out select-none ${
-          collapsed ? 'w-[68px]' : 'w-[240px]'
+          collapsed ? 'w-[68px]' : 'w-[214px]'
         }`}
       >
         {/* Brand & Collapse Header */}
@@ -159,7 +159,7 @@ export function Sidebar({
           <div>
             {!collapsed && (
               <div className="mb-1.5 px-3 text-[11px] font-semibold tracking-wide text-[var(--muted)]">
-                Workspace
+                Lead operations
               </div>
             )}
             <nav aria-label="Workspace navigation" className="space-y-1">
@@ -305,7 +305,7 @@ export function Sidebar({
               <div className="mt-4 space-y-5">
                 <div>
                   <div className="mb-1.5 px-3 text-[11px] font-semibold tracking-wide text-[var(--muted)]">
-                    Workspace
+                    Lead operations
                   </div>
                   <nav className="space-y-1">
                     {WORKSPACE_ITEMS.map((item) =>

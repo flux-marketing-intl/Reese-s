@@ -1,6 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { QuickChatWindow, type OpenChat } from '../components/chat/QuickChatWindow';
+import React, { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { OpenChat } from '../components/chat/QuickChatWindow';
 import { useChatRealtime } from '../hooks/useChat';
+
+const QuickChatWindow = lazy(() =>
+  import('../components/chat/QuickChatWindow').then((module) => ({ default: module.QuickChatWindow })),
+);
 
 interface ChatContextValue {
   openChat: (chat: OpenChat) => void;
@@ -55,15 +59,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   return (
     <ChatContext.Provider value={value}>
       {children}
-      {chats.map((chat, index) => (
-        <QuickChatWindow
-          key={chat.phone}
-          chat={chat}
-          index={index}
-          narrow={narrow}
-          onClose={() => closeChat(chat.phone)}
-        />
-      ))}
+      <Suspense fallback={null}>
+        {chats.map((chat, index) => (
+          <QuickChatWindow
+            key={chat.phone}
+            chat={chat}
+            index={index}
+            narrow={narrow}
+            onClose={() => closeChat(chat.phone)}
+          />
+        ))}
+      </Suspense>
     </ChatContext.Provider>
   );
 }

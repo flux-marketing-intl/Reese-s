@@ -4,7 +4,7 @@ import { AlertCircle, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Button, Input } from '../components/ui/Primitives';
-import { LogoLockup } from '../components/brand/Logo';
+import { LogoLockup, LogoMark } from '../components/brand/Logo';
 
 export function LoginPage() {
   const { user, role, loading, signIn, authError } = useAuth();
@@ -33,54 +33,14 @@ export function LoginPage() {
 
   return (
     <main className="relative flex min-h-full w-full bg-[var(--bg)] text-[var(--text)]">
-      {/* Left Architectural Brand Panel (Desktop) */}
-      <section className="relative hidden lg:flex lg:w-[46%] xl:w-[44%] flex-col justify-between overflow-hidden bg-[#0F172A] p-12 text-[#F8FAFC]">
-        {/* Crisp Architectural Grid Backdrop */}
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.07]"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <defs>
-            <pattern id="login-grid" width="48" height="48" patternUnits="userSpaceOnUse">
-              <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#94A3B8" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="100%" height="100%" fill="url(#login-grid)" />
-        </svg>
-
-        <div className="relative z-10">
-          <LogoLockup size={32} className="text-white" />
+      <section className="login-brand hidden lg:flex lg:w-[45%] flex-col justify-between overflow-hidden p-12">
+        <LogoLockup size={31} />
+        <div aria-hidden="true" className="login-brand-mark">
+          <LogoMark size={390} />
         </div>
-
-        <div className="relative z-10 max-w-md space-y-6">
-          <h1 className="text-[32px] font-semibold leading-[1.2] tracking-[-0.025em] text-white [text-wrap:balance]">
-            Operations dispatch, built for speed and precision.
-          </h1>
-          <p className="text-[14.5px] leading-relaxed text-[#94A3B8]">
-            Triage inbound posts, convert qualified leads, coordinate regional technicians, and
-            monitor browser coverage from one unified workspace.
-          </p>
-
-          <div className="grid grid-cols-2 gap-x-8 gap-y-4 border-t border-white/10 pt-6 text-[13px]">
-            <div>
-              <div className="font-semibold text-white">Raw Posts &amp; AI Triage</div>
-              <div className="mt-0.5 text-[12px] text-[#94A3B8]">
-                Duplicate detection &amp; rapid lead conversion
-              </div>
-            </div>
-            <div>
-              <div className="font-semibold text-white">Regional Coverage</div>
-              <div className="mt-0.5 text-[12px] text-[#94A3B8]">
-                50-mile profile radius &amp; live PKT tracking
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="relative z-10 text-[12px] text-[#64748B]">
-          Reese&apos;s Internal Operations Platform
-        </div>
+        <p className="relative text-[clamp(30px,4.4vw,64px)] font-bold leading-none tracking-[-0.065em]">
+          Lead operations
+        </p>
       </section>
 
       {/* Right Sign-In Panel */}
@@ -100,18 +60,8 @@ export function LoginPage() {
             <LogoLockup size={32} className="text-[var(--text)]" />
           </div>
 
-          <div
-            className="rounded-2xl border border-[var(--hairline)] bg-[var(--surface)] p-7 sm:p-8"
-            style={{ boxShadow: 'var(--shadow-sm)' }}
-          >
-            <div className="mb-6">
-              <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-                Sign in to your workspace
-              </h2>
-              <p className="mt-1 text-[13px] text-[var(--muted)]">
-                Enter your team credentials to continue.
-              </p>
-            </div>
+          <div className="border-t border-[var(--border-strong)] pt-6">
+            <h1 className="mb-7 text-[40px] font-bold leading-none tracking-[-0.06em]">Sign in</h1>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>

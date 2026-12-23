@@ -155,6 +155,7 @@ export interface RawPostSummary {
   total: number;
   captured_today: number;
   sections: Record<RawPostSection, number>;
+  capture_days?: Array<{ date: string; count: number }>;
 }
 
 export interface InitialLead {
