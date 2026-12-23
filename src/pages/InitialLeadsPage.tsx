@@ -28,6 +28,7 @@ import { Button, Input, Textarea } from '../components/ui/Primitives';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PostPicturesGallery } from '../components/ui/PostPicturesGallery';
 import { StatusDot } from '../components/ui/StatusDot';
+import { ServiceCombobox } from '../components/service-combobox';
 import { NewLeadDialog } from '../components/leads/NewLeadDialog';
 import { QuickChatButton } from '../components/chat/QuickChatButton';
 import {
@@ -501,14 +502,18 @@ export function InitialLeadsPage() {
   );
 
   const handleSaveDrawerFields = useCallback(
-    async (opts?: { silent?: boolean; overrideExtraPhones?: string[] }) => {
+    async (opts?: {
+      silent?: boolean;
+      overrideExtraPhones?: string[];
+      overrideService?: string;
+    }) => {
       if (!drawerLead) return;
       const silent = Boolean(opts?.silent);
       const nextPhone = editPhone.trim();
       const rawExtras = opts?.overrideExtraPhones ?? editExtraPhones;
       const cleanExtra = rawExtras.map((p) => p.trim()).filter(Boolean);
       const nextArea = editArea.trim();
-      const nextService = editService.trim();
+      const nextService = (opts?.overrideService ?? editService).trim();
       const nextJobContext = editJobContext.trim();
       const nextFirstMsg = editFirstMsg.trim();
 
@@ -1288,10 +1293,12 @@ export function InitialLeadsPage() {
                 </div>
                 <div>
                   <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Service</label>
-                  <Input
+                  <ServiceCombobox
                     value={editService}
-                    onChange={(e) => setEditService(e.target.value)}
-                    onBlur={() => void handleSaveDrawerFields({ silent: true })}
+                    onChange={(next) => {
+                      setEditService(next);
+                      void handleSaveDrawerFields({ silent: true, overrideService: next });
+                    }}
                   />
                 </div>
               </div>

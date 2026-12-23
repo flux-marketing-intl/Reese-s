@@ -27,6 +27,7 @@ import { PaginationBar } from '../components/grid/PaginationBar';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button, Textarea } from '../components/ui/Primitives';
 import { TechnicianDialog } from '../components/technicians/TechnicianDialog';
+import { SERVICE_CATEGORIES } from '../data/service-options';
 import type { Technician } from '../types/database';
 
 const PAGE_SIZE = 200;
@@ -575,11 +576,36 @@ export function TechniciansPage() {
                     className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                   >
                     <option value="">All services</option>
-                    {(filterOptionsQuery.data?.services ?? []).map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
+                    {SERVICE_CATEGORIES.map((cat) => (
+                      <optgroup key={cat.category} label={cat.category}>
+                        {cat.services.map((s) => (
+                          <option key={`${cat.category}-${s}`} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
+                    {(filterOptionsQuery.data?.services ?? []).some(
+                      (s) =>
+                        !SERVICE_CATEGORIES.some((cat) =>
+                          cat.services.some((cs) => cs === s),
+                        ),
+                    ) && (
+                      <optgroup label="Other / Existing">
+                        {(filterOptionsQuery.data?.services ?? [])
+                          .filter(
+                            (s) =>
+                              !SERVICE_CATEGORIES.some((cat) =>
+                                cat.services.some((cs) => cs === s),
+                              ),
+                          )
+                          .map((s) => (
+                            <option key={`custom-${s}`} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
               </Popover.Content>

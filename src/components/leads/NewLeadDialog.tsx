@@ -6,6 +6,7 @@ import { formatUsPhoneInput, normalizePhone } from '../../lib/format';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { InitialLead } from '../../types/database';
+import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
 
@@ -225,11 +226,7 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
                   Service
                 </label>
-                <Input
-                  value={service}
-                  onChange={(e) => setService(e.target.value)}
-                  placeholder="Plumbing"
-                />
+                <ServiceCombobox value={service} onChange={setService} />
               </div>
             </div>
 

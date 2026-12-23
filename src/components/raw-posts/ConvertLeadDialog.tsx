@@ -6,6 +6,8 @@ import { extractUsPhonesFromText, formatUsPhoneInput, normalizePhone } from '../
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import type { InitialLead, RawPost, RawPostWirelessPhone } from '../../types/database';
+import { suggestServiceFromRawPost } from '../../data/service-options';
+import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
 
@@ -62,7 +64,7 @@ export function ConvertLeadDialog({
       setPhoneNumber(primary);
       setExtraPhones(extraFromText);
       setArea(post.area || post.account_area || '');
-      setService(post.included_keyword || '');
+      setService(suggestServiceFromRawPost(post.included_keyword, post.post_text));
       setPostText(post.post_text || '');
       setJobContext('');
       setDuplicateMatch(null);
@@ -440,7 +442,7 @@ export function ConvertLeadDialog({
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
                   Service
                 </label>
-                <Input value={service} onChange={(e) => setService(e.target.value)} />
+                <ServiceCombobox value={service} onChange={setService} />
               </div>
             </div>
 

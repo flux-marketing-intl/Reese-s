@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../contexts/ToastContext';
 import type { Technician } from '../../types/database';
+import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 
 interface TechnicianDialogProps {
@@ -170,11 +171,7 @@ export function TechnicianDialog({
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
                   Service
                 </label>
-                <Input
-                  value={service}
-                  onChange={(e) => setService(e.target.value)}
-                  placeholder="Plumbing"
-                />
+                <ServiceCombobox value={service} onChange={setService} />
               </div>
             </div>
 
