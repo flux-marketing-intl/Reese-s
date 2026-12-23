@@ -10,6 +10,7 @@ import { suggestServiceFromRawPost } from '../../data/service-options';
 import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
+import { validateLeadForm } from '../leads/validateLeadForm';
 
 interface ConvertLeadDialogProps {
   post: RawPost | null;
@@ -129,8 +130,12 @@ export function ConvertLeadDialog({
 
   const handleSave = async (markAsDuplicate: boolean) => {
     if (!post) return;
-    if (!custName.trim() || !phoneNumber.trim()) {
-      setError('Customer name and phone number are required.');
+    if (submitting) return;
+    const validationError = validateLeadForm({
+      custName, phoneNumber, extraPhones, area, service, jobContext, postText,
+    });
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setError(null);
@@ -138,7 +143,7 @@ export function ConvertLeadDialog({
 
     const leadStatus = markAsDuplicate ? 'Duplicate' : 'New to Contact';
     const nextSection = markAsDuplicate ? 'Duplicate' : 'Initial Leads';
-    const cleanExtraPhones = extraPhones.map((p) => p.trim()).filter(Boolean);
+    const cleanExtraPhones = extraPhones.map((p) => p.trim());
 
     const { error: insertErr } = await supabase.from('initial_leads').insert({
       raw_post_id: post.id,
@@ -218,16 +223,16 @@ export function ConvertLeadDialog({
 
           <div className="mt-4 space-y-3.5">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
-                Cust Name
+              <label htmlFor="convert-lead-name" className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
+                Customer Name (required)
               </label>
-              <Input value={custName} onChange={(e) => setCustName(e.target.value)} />
+              <Input id="convert-lead-name" required value={custName} onChange={(e) => setCustName(e.target.value)} />
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
-                  Phone Number
+                <label htmlFor="convert-lead-phone" className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                  Phone Number (required)
                 </label>
                 <button
                   type="button"
@@ -238,7 +243,7 @@ export function ConvertLeadDialog({
                   <span>Add extra phone</span>
                 </button>
               </div>
-              <Input
+              <Input id="convert-lead-phone" required
                 type="tel"
                 inputMode="tel"
                 value={phoneNumber}
@@ -253,6 +258,7 @@ export function ConvertLeadDialog({
                       <Input
                         type="tel"
                         inputMode="tel"
+                        required
                         value={extra}
                         onChange={(e) => {
                           const formatted = formatUsPhoneInput(e.target.value);
@@ -433,24 +439,24 @@ export function ConvertLeadDialog({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                  Area
+                <label htmlFor="convert-lead-area" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Area (required)
                 </label>
-                <Input value={area} onChange={(e) => setArea(e.target.value)} />
+                <Input id="convert-lead-area" required value={area} onChange={(e) => setArea(e.target.value)} />
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                  Service
+                  Service (required)
                 </label>
-                <ServiceCombobox value={service} onChange={setService} />
+                <ServiceCombobox value={service} onChange={setService} ariaLabel="Service (required)" />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                Post Text
+              <label htmlFor="convert-lead-post-text" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Post Text (required)
               </label>
-              <Textarea
+              <Textarea id="convert-lead-post-text" required
                 rows={3}
                 value={postText}
                 onChange={(e) => setPostText(e.target.value)}
@@ -458,10 +464,10 @@ export function ConvertLeadDialog({
             </div>
 
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                Job Context
+              <label htmlFor="convert-lead-job-context" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Job Context (required)
               </label>
-              <Textarea
+              <Textarea id="convert-lead-job-context" required
                 rows={2}
                 value={jobContext}
                 onChange={(e) => setJobContext(e.target.value)}

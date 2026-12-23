@@ -9,6 +9,7 @@ import type { InitialLead } from '../../types/database';
 import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
+import { validateLeadForm } from './validateLeadForm';
 
 interface NewLeadDialogProps {
   open: boolean;
@@ -74,15 +75,19 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
   }, [open, phoneNumber, extraPhones]);
 
   const handleSave = async (markAsDuplicate: boolean) => {
-    if (!custName.trim() || !phoneNumber.trim()) {
-      setError('Customer name and phone number are required.');
+    if (submitting) return;
+    const validationError = validateLeadForm({
+      custName, phoneNumber, extraPhones, area, service, jobContext,
+    });
+    if (validationError) {
+      setError(validationError);
       return;
     }
     setError(null);
     setSubmitting(true);
 
     const leadStatus = markAsDuplicate ? 'Duplicate' : 'New to Contact';
-    const cleanExtraPhones = extraPhones.map((p) => p.trim()).filter(Boolean);
+    const cleanExtraPhones = extraPhones.map((p) => p.trim());
 
     const { error: insertErr } = await supabase.from('initial_leads').insert({
       cust_name: custName.trim(),
@@ -134,10 +139,10 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
 
           <div className="mt-4 space-y-3.5">
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
-                Cust Name
+              <label htmlFor="new-lead-name" className="mb-1.5 block text-[12px] font-medium text-[var(--text-secondary)]">
+                Customer Name (required)
               </label>
-              <Input
+              <Input id="new-lead-name" required
                 autoFocus
                 value={custName}
                 onChange={(e) => setCustName(e.target.value)}
@@ -147,8 +152,8 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="block text-[12px] font-medium text-[var(--text-secondary)]">
-                  Phone Number
+                <label htmlFor="new-lead-phone" className="block text-[12px] font-medium text-[var(--text-secondary)]">
+                  Phone Number (required)
                 </label>
                 <button
                   type="button"
@@ -159,7 +164,7 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
                   <span>Add extra phone</span>
                 </button>
               </div>
-              <Input
+              <Input id="new-lead-phone" required
                 type="tel"
                 inputMode="tel"
                 value={phoneNumber}
@@ -174,6 +179,7 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
                       <Input
                         type="tel"
                         inputMode="tel"
+                        required
                         value={extra}
                         onChange={(e) => {
                           const formatted = formatUsPhoneInput(e.target.value);
@@ -213,10 +219,10 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                  Area
+                <label htmlFor="new-lead-area" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Area (required)
                 </label>
-                <Input
+                <Input id="new-lead-area" required
                   value={area}
                   onChange={(e) => setArea(e.target.value)}
                   placeholder="North Austin, TX"
@@ -224,17 +230,17 @@ export function NewLeadDialog({ open, onOpenChange, onCreated }: NewLeadDialogPr
               </div>
               <div>
                 <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                  Service
+                  Service (required)
                 </label>
-                <ServiceCombobox value={service} onChange={setService} />
+                <ServiceCombobox value={service} onChange={setService} ariaLabel="Service (required)" />
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                Job Context
+              <label htmlFor="new-lead-job-context" className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Job Context (required)
               </label>
-              <Textarea
+              <Textarea id="new-lead-job-context" required
                 rows={3}
                 value={jobContext}
                 onChange={(e) => setJobContext(e.target.value)}
