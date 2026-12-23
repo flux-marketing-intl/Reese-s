@@ -30,11 +30,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
-import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { StatusDot } from '../components/ui/StatusDot';
 import { GroupsManager } from '../components/profiles/GroupsManager';
 import { ProfilePerformanceTab } from '../components/profiles/ProfilePerformanceTab';
 import {
@@ -93,7 +91,6 @@ export function BrowserProfilesPage() {
 
   const [selectedIds, setSelectedIds] = useState<Set<number | string>>(new Set());
   const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
-  const [drawerProfile, setDrawerProfile] = useState<BrowserProfile | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingProfile, setEditingProfile] = useState<BrowserProfile | null>(null);
@@ -318,15 +315,6 @@ export function BrowserProfilesPage() {
           ),
         );
 
-        if (drawerProfile?.id === p.id) {
-          setDrawerProfile({
-            ...drawerProfile,
-            last_launched_at: nowIso,
-            launched_by_name: who,
-            launched_by_email: profile?.email ?? user?.email ?? null,
-            launch_history: nextHistory,
-          });
-        }
         toast(`Launch sent for ${p.profile_name}`);
         void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
         void queryClient.invalidateQueries({ queryKey: ['browser_profiles_map'] });
@@ -334,7 +322,7 @@ export function BrowserProfilesPage() {
         toast(err instanceof Error ? err.message : 'Failed to launch ixBrowser profile', 'error');
       }
     },
-    [drawerProfile, profile?.email, profile?.full_name, queryClient, refreshOpenedProfiles, toast, user?.email],
+    [profile?.email, profile?.full_name, queryClient, refreshOpenedProfiles, toast, user?.email],
   );
 
   const handleStop = useCallback(
@@ -366,9 +354,6 @@ export function BrowserProfilesPage() {
       queryClient.setQueryData<BrowserProfile[]>(['browser_profiles_list'], (old) =>
         old?.map((item) => (item.id === p.id ? { ...item, is_active: nextState } : item)),
       );
-      if (drawerProfile?.id === p.id) {
-        setDrawerProfile({ ...drawerProfile, is_active: nextState });
-      }
 
       const { error } = await supabase
         .from('browser_profiles')
@@ -381,7 +366,7 @@ export function BrowserProfilesPage() {
       }
       toast(nextState ? 'Profile set to Active' : 'Profile set to Inactive');
     },
-    [drawerProfile, queryClient, toast],
+    [queryClient, toast],
   );
 
   const handleUpdatePriority = useCallback(
@@ -390,9 +375,6 @@ export function BrowserProfilesPage() {
       queryClient.setQueryData<BrowserProfile[]>(['browser_profiles_list'], (old) =>
         old?.map((item) => (item.id === p.id ? { ...item, profile_priority: priority } : item)),
       );
-      if (drawerProfile?.id === p.id) {
-        setDrawerProfile({ ...drawerProfile, profile_priority: priority });
-      }
 
       const { error } = await supabase
         .from('browser_profiles')
@@ -413,7 +395,7 @@ export function BrowserProfilesPage() {
             : 'Priority cleared',
       );
     },
-    [drawerProfile, queryClient, toast],
+    [queryClient, toast],
   );
 
   const handleSaveNote = useCallback(
@@ -421,9 +403,6 @@ export function BrowserProfilesPage() {
       queryClient.setQueryData<BrowserProfile[]>(['browser_profiles_list'], (old) =>
         old?.map((item) => (item.id === p.id ? { ...item, notes: note || null } : item)),
       );
-      if (drawerProfile?.id === p.id) {
-        setDrawerProfile({ ...drawerProfile, notes: note || null });
-      }
       const { error } = await supabase
         .from('browser_profiles')
         .update({ notes: note || null })
@@ -435,7 +414,7 @@ export function BrowserProfilesPage() {
       }
       toast('Note saved');
     },
-    [drawerProfile, queryClient, toast],
+    [queryClient, toast],
   );
 
   const handleDelete = useCallback(
@@ -461,7 +440,6 @@ export function BrowserProfilesPage() {
       const { error } = await supabase.from('browser_profiles').delete().eq('id', p.id);
       setDeletingProfiles(false);
       if (error) return toast(error.message, 'error');
-      if (drawerProfile?.id === p.id) setDrawerProfile(null);
       setDeleteTarget(null);
       toast('Profile deleted');
       void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
@@ -473,7 +451,6 @@ export function BrowserProfilesPage() {
     setDeletingProfiles(false);
     if (error) return toast(error.message, 'error');
     setSelectedIds(new Set());
-    if (drawerProfile && ids.includes(drawerProfile.id)) setDrawerProfile(null);
     setDeleteTarget(null);
     toast(`Deleted ${ids.length} ${ids.length === 1 ? 'profile' : 'profiles'}`);
     void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
@@ -788,7 +765,7 @@ export function BrowserProfilesPage() {
         id: 'is_active',
         accessorKey: 'is_active',
         header: 'Status',
-        size: 95,
+        size: 108,
         cell: ({ row }) => (
           <button
             type="button"
@@ -796,9 +773,27 @@ export function BrowserProfilesPage() {
               e.stopPropagation();
               void handleToggleActive(row.original);
             }}
-            className="cursor-pointer hover:opacity-80"
+            title={
+              row.original.is_active
+                ? 'Active — click to set Inactive'
+                : 'Inactive — click to set Active'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[12px] font-medium transition-ui cursor-pointer shadow-2xs ${
+              row.original.is_active
+                ? 'border-[var(--status-olive)]/40 bg-[var(--status-olive)]/12 text-[var(--text)] hover:bg-[var(--status-olive)]/20 hover:border-[var(--status-olive)]/70'
+                : 'border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+            }`}
           >
-            <StatusDot status={row.original.is_active ? 'Active' : 'Inactive'} />
+            <span
+              aria-hidden="true"
+              className="inline-block h-[6px] w-[6px] rounded-full shrink-0"
+              style={{
+                backgroundColor: row.original.is_active
+                  ? 'var(--status-olive)'
+                  : 'var(--status-stone)',
+              }}
+            />
+            <span>{row.original.is_active ? 'Active' : 'Inactive'}</span>
           </button>
         ),
       },
@@ -1131,10 +1126,6 @@ export function BrowserProfilesPage() {
           onSelectedIdsChange={setSelectedIds}
           activeRowId={activeRowId}
           onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
-          onOpenRow={(r) => {
-            setActiveRowId(r.id);
-            setDrawerProfile(r);
-          }}
           onFocusSearch={() => searchInputRef.current?.focus()}
           loading={profilesQuery.isLoading && !profilesQuery.data}
           error={profilesQuery.isError ? (profilesQuery.error as Error).message : null}
@@ -1175,7 +1166,29 @@ export function BrowserProfilesPage() {
                       #{p.ix_profile_id}
                     </span>
                   </div>
-                  <StatusDot status={p.is_active ? 'Active' : 'Inactive'} />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleToggleActive(p);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-ui cursor-pointer shrink-0 ${
+                      p.is_active
+                        ? 'border-[var(--status-olive)]/40 bg-[var(--status-olive)]/12 text-[var(--text)]'
+                        : 'border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--muted)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-[6px] w-[6px] rounded-full shrink-0"
+                      style={{
+                        backgroundColor: p.is_active
+                          ? 'var(--status-olive)'
+                          : 'var(--status-stone)',
+                      }}
+                    />
+                    <span>{p.is_active ? 'Active' : 'Inactive'}</span>
+                  </button>
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
                   <span className="truncate">
@@ -1220,150 +1233,6 @@ export function BrowserProfilesPage() {
           )}
         />
       )}
-
-      {/* Detail Drawer */}
-      <DetailDrawer
-        open={Boolean(drawerProfile)}
-        onClose={() => setDrawerProfile(null)}
-        title={drawerProfile?.profile_name || 'Browser Profile'}
-        subtitle={
-          drawerProfile
-            ? `ixBrowser ID #${drawerProfile.ix_profile_id} · Added ${formatDateTime(drawerProfile.created_at)}`
-            : undefined
-        }
-        headerActions={
-          drawerProfile && (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setEditingProfile(drawerProfile);
-                  setFormOpen(true);
-                }}
-              >
-                <Pencil size={13} strokeWidth={1.5} />
-                <span>Edit</span>
-              </Button>
-              {openedProfileIds.has(String(drawerProfile.ix_profile_id)) ? (
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={stoppingProfileId === drawerProfile.id}
-                  onClick={() => void handleStop(drawerProfile)}
-                >
-                  <Square size={11} strokeWidth={1.75} />
-                  <span>{stoppingProfileId === drawerProfile.id ? 'Closing…' : 'Close'}</span>
-                </Button>
-              ) : (
-                <span
-                  className="inline-flex"
-                  title={drawerProfile.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
-                >
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={!drawerProfile.is_active}
-                    onClick={() => void handleLaunch(drawerProfile)}
-                  >
-                    <Rocket size={13} strokeWidth={1.5} />
-                    <span>Launch</span>
-                  </Button>
-                </span>
-              )}
-            </>
-          )
-        }
-      >
-        {drawerProfile && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 pb-3 border-b border-[var(--hairline)] text-[12px]">
-              <div>
-                <div className="text-[11px] text-[var(--muted)] mb-1">Status</div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleActive(drawerProfile)}
-                  className="cursor-pointer"
-                >
-                  <StatusDot status={drawerProfile.is_active ? 'Active' : 'Inactive'} />
-                </button>
-              </div>
-              <div>
-                <div className="text-[11.5px] font-medium text-[var(--muted)] mb-1">Priority</div>
-                <select
-                  value={drawerProfile.profile_priority}
-                  onChange={(e) =>
-                    void handleUpdatePriority(drawerProfile, e.target.value as ProfilePriority)
-                  }
-                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
-                >
-                  <option value="none">No priority</option>
-                  <option value="first">1st Priority</option>
-                  <option value="second">2nd Priority</option>
-                </select>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--muted)]">Account Area</div>
-                <div>{drawerProfile.account_area || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--muted)]">Group</div>
-                <div>{drawerProfile.group_name || '—'}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--muted)]">Coordinates</div>
-                <div className="font-mono-tabular">
-                  {drawerProfile.latitude != null && drawerProfile.longitude != null
-                    ? `${drawerProfile.latitude}, ${drawerProfile.longitude}`
-                    : '—'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-[var(--muted)]">Last Launched</div>
-                <div className="font-mono-tabular">
-                  {drawerProfile.last_launched_at
-                    ? `${drawerProfile.launched_by_name || 'User'} · ${formatDateTime(drawerProfile.last_launched_at)}`
-                    : 'Never'}
-                </div>
-              </div>
-            </div>
-
-            <div className="pb-3 border-b border-[var(--hairline)] space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[var(--muted)]">Notes</span>
-                <button
-                  type="button"
-                  onClick={() => setNoteFor(drawerProfile)}
-                  className="text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  {drawerProfile.notes ? 'Edit note' : 'Add note'}
-                </button>
-              </div>
-              <div className="text-[12.5px] text-[var(--text)] whitespace-pre-wrap">
-                {drawerProfile.notes || '—'}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[11px] text-[var(--muted)]">Recent launches</div>
-              {(drawerProfile.launch_history ?? []).length === 0 ? (
-                <div className="text-[12px] text-[var(--muted)]">No launches recorded yet.</div>
-              ) : (
-                <ul className="divide-y divide-[var(--hairline)] text-[12px]">
-                  {(drawerProfile.launch_history ?? []).slice(0, 8).map((item, idx) => (
-                    <li key={`${item.at}-${idx}`} className="flex items-center justify-between py-1.5">
-                      <span>{item.by || 'Unknown'}</span>
-                      <span className="font-mono-tabular text-[var(--muted)]">
-                        {formatDateTime(item.at)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        )}
-      </DetailDrawer>
 
       <ProfileFormDialog
         key={editingProfile?.id ?? 'new'}

@@ -31,7 +31,7 @@ export interface DataGridProps<T extends { id: number | string }> {
   onSelectedIdsChange?: (next: Set<number | string>) => void;
   activeRowId?: number | string | null;
   onActiveRowChange?: (row: T | null) => void;
-  onOpenRow: (row: T) => void;
+  onOpenRow?: (row: T) => void;
   renderMobileRow: (row: T, isSelected: boolean, onToggleSelect?: (e: React.MouseEvent) => void) => React.ReactNode;
   loading?: boolean;
   error?: string | null;
@@ -242,7 +242,7 @@ export function DataGrid<T extends { id: number | string }>({
         return;
       }
 
-      if (e.key === 'Enter' && currentIdx >= 0) {
+      if (e.key === 'Enter' && currentIdx >= 0 && onOpenRow) {
         e.preventDefault();
         onOpenRow(rows[currentIdx].original);
         return;
@@ -488,9 +488,9 @@ export function DataGrid<T extends { id: number | string }>({
                           }
                           lastClickedIndexRef.current = vRow.index;
                           onActiveRowChange?.(row.original);
-                          onOpenRow(row.original);
+                          onOpenRow?.(row.original);
                         }}
-                        className={`group cursor-pointer border-b border-[var(--hairline)] last:border-b-0 transition-colors duration-100 ${rowBg}`}
+                        className={`group ${onOpenRow ? 'cursor-pointer' : ''} border-b border-[var(--hairline)] last:border-b-0 transition-colors duration-100 ${rowBg}`}
                       >
                         {row.getVisibleCells().map((cell) => {
                           const isSelect = cell.column.id === '__select__';
@@ -585,9 +585,9 @@ export function DataGrid<T extends { id: number | string }>({
                   key={`mob-${row.id}`}
                   onClick={() => {
                     onActiveRowChange?.(row);
-                    onOpenRow(row);
+                    onOpenRow?.(row);
                   }}
-                  className={`border-b border-[var(--hairline)] last:border-b-0 px-4 py-3 min-h-[58px] cursor-pointer transition-colors ${
+                  className={`border-b border-[var(--hairline)] last:border-b-0 px-4 py-3 min-h-[58px] ${onOpenRow ? 'cursor-pointer' : ''} transition-colors ${
                     isSelected ? 'bg-[var(--surface-selected)]' : 'active:bg-[var(--surface-hover)]'
                   }`}
                 >

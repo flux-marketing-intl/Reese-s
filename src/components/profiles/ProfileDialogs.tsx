@@ -120,6 +120,8 @@ export function ProfileFormDialog({
   const [latitude, setLatitude] = useState(profile?.latitude?.toString() ?? '');
   const [longitude, setLongitude] = useState(profile?.longitude?.toString() ?? '');
   const [priority, setPriority] = useState<ProfilePriority>(profile?.profile_priority ?? 'none');
+  const [isActive, setIsActive] = useState<boolean>(profile?.is_active ?? true);
+  const [notes, setNotes] = useState(profile?.notes ?? '');
   const [saving, setSaving] = useState(false);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -149,6 +151,8 @@ export function ProfileFormDialog({
       latitude: lat,
       longitude: lng,
       profile_priority: priority,
+      is_active: isActive,
+      notes: notes.trim() || null,
     };
 
     const { error } = profile
@@ -245,19 +249,62 @@ export function ProfileFormDialog({
               </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
-                Priority
-              </label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as ProfilePriority)}
-                className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
-              >
-                <option value="none">No priority</option>
-                <option value="first">1st Priority</option>
-                <option value="second">2nd Priority</option>
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Status
+                </label>
+                <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Profile status">
+                  <button
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => setIsActive(true)}
+                    className={`flex h-9 max-md:h-10 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-medium cursor-pointer transition-ui ${
+                      isActive
+                        ? 'border-[var(--status-olive)]/50 bg-[var(--status-olive)]/12 text-[var(--text)]'
+                        : 'border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-[6px] w-[6px] rounded-full"
+                      style={{ backgroundColor: 'var(--status-olive)' }}
+                    />
+                    <span>Active</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!isActive}
+                    onClick={() => setIsActive(false)}
+                    className={`flex h-9 max-md:h-10 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-medium cursor-pointer transition-ui ${
+                      !isActive
+                        ? 'border-[var(--border-strong)] bg-[var(--surface-selected)] text-[var(--text)]'
+                        : 'border-[var(--hairline)] bg-[var(--surface)] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-[6px] w-[6px] rounded-full"
+                      style={{ backgroundColor: 'var(--status-stone)' }}
+                    />
+                    <span>Inactive</span>
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                  Priority
+                </label>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as ProfilePriority)}
+                  className="h-9 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
+                >
+                  <option value="none">No priority</option>
+                  <option value="first">1st Priority</option>
+                  <option value="second">2nd Priority</option>
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -285,6 +332,18 @@ export function ProfileFormDialog({
                   className="font-mono-tabular"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[var(--muted)]">
+                Notes
+              </label>
+              <Textarea
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional notes about this profile..."
+              />
             </div>
 
             <div className="pt-3 border-t border-[var(--hairline)] flex items-center justify-end gap-2">
