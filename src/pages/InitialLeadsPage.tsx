@@ -79,6 +79,7 @@ export function InitialLeadsPage() {
   const [editExtraPhones, setEditExtraPhones] = useState<string[]>([]);
   const [editJobContext, setEditJobContext] = useState('');
   const [editFirstMsg, setEditFirstMsg] = useState('');
+  const [requestingDraft, setRequestingDraft] = useState(false);
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
   const [savingDrawer, setSavingDrawer] = useState(false);
@@ -241,6 +242,7 @@ export function InitialLeadsPage() {
         () => {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+          void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
         },
       )
@@ -250,6 +252,41 @@ export function InitialLeadsPage() {
       void supabase.removeChannel(channel);
     };
   }, [queryClient]);
+
+  const drawerLeadId = drawerLead?.id;
+  const firstMessageQuery = useQuery({
+    queryKey: ['lead_first_message', drawerLeadId],
+    enabled: drawerLeadId !== undefined,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.from('initial_leads')
+        .select('first_message').eq('id', drawerLeadId).abortSignal(signal).single();
+      if (error) throw error;
+      return data.first_message as string;
+    },
+  });
+
+  useEffect(() => {
+    const incoming = firstMessageQuery.data;
+    if (!drawerLead || incoming === undefined || incoming === drawerLead.first_message) return;
+    const previous = drawerLead.first_message;
+    setEditFirstMsg((current) => current === previous ? incoming : current);
+    setDrawerLead((current) => current?.id === drawerLead.id ? { ...current, first_message: incoming } : current);
+  }, [drawerLeadId, firstMessageQuery.data]);
+
+  const requestFirstMessage = async () => {
+    if (!drawerLeadId || requestingDraft) return;
+    setRequestingDraft(true);
+    try {
+      const { data, error } = await supabase.rpc('request_lead_first_message', { p_lead_id: drawerLeadId });
+      if (error) throw error;
+      toast(data ? 'Draft queued. It will appear in First Message.' : 'This lead already has a first message.');
+      void queryClient.invalidateQueries({ queryKey: ['lead_first_message', drawerLeadId] });
+    } catch {
+      toast('Could not queue the draft. Try again.', 'error');
+    } finally {
+      setRequestingDraft(false);
+    }
+  };
 
   const latestRowsRef = useRef<InitialLead[]>([]);
 
@@ -496,6 +533,7 @@ export function InitialLeadsPage() {
       }
 
       setInlineMsgLeadId(null);
+      queryClient.setQueryData(['lead_first_message', lead.id], trimmed);
       toast('First message saved');
     },
     [drawerLead, queryClient, toast],
@@ -516,6 +554,7 @@ export function InitialLeadsPage() {
       const nextService = (opts?.overrideService ?? editService).trim();
       const nextJobContext = editJobContext.trim();
       const nextFirstMsg = editFirstMsg.trim();
+      const firstMsgChanged = nextFirstMsg !== (drawerLead.first_message || '').trim();
 
       const prevExtras = (drawerLead.extra_phones ?? []).map((p) => p.trim()).filter(Boolean);
       const isDirty =
@@ -524,7 +563,7 @@ export function InitialLeadsPage() {
         nextArea !== (drawerLead.area || '').trim() ||
         nextService !== (drawerLead.service || '').trim() ||
         nextJobContext !== (drawerLead.job_context || '').trim() ||
-        nextFirstMsg !== (drawerLead.first_message || '').trim();
+        firstMsgChanged;
 
       if (!isDirty) return;
 
@@ -537,7 +576,7 @@ export function InitialLeadsPage() {
       const phoneChanged = nextPhone !== (drawerLead.phone_number || '').trim();
       setSavingDrawer(true);
       setDrawerSaveStatus('saving');
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('initial_leads')
         .update({
           phone_number: nextPhone,
@@ -548,9 +587,11 @@ export function InitialLeadsPage() {
           area: nextArea,
           service: nextService,
           job_context: nextJobContext,
-          first_message: nextFirstMsg,
+          ...(firstMsgChanged ? { first_message: nextFirstMsg } : {}),
         })
-        .eq('id', drawerLead.id);
+        .eq('id', drawerLead.id)
+        .select('first_message')
+        .single();
       setSavingDrawer(false);
 
       if (error) {
@@ -569,9 +610,13 @@ export function InitialLeadsPage() {
         area: nextArea,
         service: nextService,
         job_context: nextJobContext,
-        first_message: nextFirstMsg,
+        first_message: data.first_message,
       };
-      setDrawerLead(updatedLead);
+      if (!firstMsgChanged && data.first_message !== drawerLead.first_message) {
+        setEditFirstMsg((current) => current === drawerLead.first_message ? data.first_message : current);
+      }
+      setDrawerLead((current) => current?.id === updatedLead.id ? updatedLead : current);
+      queryClient.setQueryData(['lead_first_message', updatedLead.id], data.first_message);
       if (opts?.overrideExtraPhones) {
         setEditExtraPhones(cleanExtra);
       }
@@ -1345,21 +1390,29 @@ export function InitialLeadsPage() {
 
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-[11px] text-[var(--muted)]">First Message</label>
-                  <button
-                    type="button"
-                    onClick={() => void copyText(editFirstMsg, 'First message')}
-                    className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-                  >
-                    <Copy size={12} strokeWidth={1.5} />
-                    <span>Copy</span>
-                  </button>
+                  <label htmlFor="lead-first-message" className="text-[11px] text-[var(--muted)]">First Message</label>
+                  {editFirstMsg.trim() ? (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(editFirstMsg, 'First message')}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <Copy size={12} strokeWidth={1.5} />
+                      <span>Copy</span>
+                    </button>
+                  ) : !drawerLead.first_message.trim() && (
+                    <Button size="sm" disabled={requestingDraft} onClick={() => void requestFirstMessage()}>
+                      {requestingDraft ? 'Queueing…' : 'Draft with AI'}
+                    </Button>
+                  )}
                 </div>
                 <Textarea
+                  id="lead-first-message"
                   rows={4}
                   value={editFirstMsg}
                   onChange={(e) => setEditFirstMsg(e.target.value)}
                   onBlur={() => void handleSaveDrawerFields({ silent: true })}
+                  placeholder="New leads get an AI draft here. Review before sending."
                 />
               </div>
 
