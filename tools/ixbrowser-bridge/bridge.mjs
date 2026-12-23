@@ -1,4 +1,8 @@
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const BRIDGE_HOST = '127.0.0.1';
 const BRIDGE_PORT = Number(process.env.IXBROWSER_BRIDGE_PORT || 27843);
@@ -23,6 +27,93 @@ function coerceProfileId(rawId) {
   const trimmed = decodeURIComponent(String(rawId || '')).trim();
   if (!trimmed) return '';
   return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
+}
+
+const CACHE_MAP_TTL_MS = 60_000;
+let cachedProfileMaps = {
+  fetchedAt: 0,
+  byCachePath: new Map(),
+  byProfileId: new Map(),
+};
+
+async function getProfileCacheMaps(force = false) {
+  if (!force && Date.now() - cachedProfileMaps.fetchedAt < CACHE_MAP_TTL_MS && cachedProfileMaps.byProfileId.size > 0) {
+    return cachedProfileMaps;
+  }
+  const byCachePath = new Map();
+  const byProfileId = new Map();
+  const limit = 100;
+  let total = 0;
+
+  for (let page = 1; page <= 20; page++) {
+    const resData = await callIxApi('/profile-list', { page, limit });
+    const batch = Array.isArray(resData?.data) ? resData.data : [];
+    if (typeof resData?.total === 'number') total = resData.total;
+    for (const item of batch) {
+      const pid = String(item?.profile_id ?? '').trim();
+      const cp = String(item?.cache_path ?? '').trim().toLowerCase();
+      if (pid && cp) {
+        byCachePath.set(cp, pid);
+        byProfileId.set(pid, cp);
+      }
+    }
+    if (batch.length < limit || (total > 0 && byProfileId.size >= total)) break;
+  }
+
+  cachedProfileMaps = { fetchedAt: Date.now(), byCachePath, byProfileId };
+  return cachedProfileMaps;
+}
+
+async function listOpenWindowsByCachePath() {
+  const byCachePath = new Map();
+  if (process.platform !== 'win32') return byCachePath;
+
+  try {
+    const psScript =
+      "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -match 'ixBrowser[/\\\\]Browser Data[/\\\\]([a-f0-9]{32})' -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { windowsHide: true, timeout: 4000 },
+    );
+    const trimmed = String(stdout || '').trim();
+    if (!trimmed) return byCachePath;
+    const parsed = JSON.parse(trimmed);
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    for (const row of rows) {
+      const pid = Number(row?.ProcessId);
+      const match = String(row?.CommandLine || '').match(/ixBrowser[/\\]Browser Data[/\\]([a-f0-9]{32})/i);
+      if (Number.isFinite(pid) && pid > 0 && match) {
+        const cp = match[1].toLowerCase();
+        const existing = byCachePath.get(cp) || [];
+        existing.push(pid);
+        byCachePath.set(cp, existing);
+      }
+    }
+  } catch {
+    // Ignore fallback inspection error
+  }
+  return byCachePath;
+}
+
+async function closeWindowPids(pids) {
+  if (process.platform !== 'win32' || !pids.length) return false;
+  for (const pid of pids) {
+    try {
+      await execFileAsync('taskkill.exe', ['/PID', String(pid)], { windowsHide: true, timeout: 3000 });
+    } catch {
+      // Try forced tree kill if graceful close failed
+      try {
+        await execFileAsync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 3000,
+        });
+      } catch {
+        // Ignore already-exited PID
+      }
+    }
+  }
+  return true;
 }
 
 async function callIxApi(path, body) {
@@ -126,16 +217,65 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Missing profile_id' });
         return;
       }
-      const data = await callIxApi('/profile-close', { profile_id: profileId });
-      sendJson(res, 200, { ok: true, data });
+
+      let apiData = {};
+      let apiErr = null;
+      try {
+        apiData = await callIxApi('/profile-close', { profile_id: profileId });
+      } catch (err) {
+        apiErr = err;
+      }
+
+      let closedByProcess = false;
+      try {
+        const { byProfileId } = await getProfileCacheMaps();
+        const cachePath = byProfileId.get(String(profileId));
+        if (cachePath) {
+          await new Promise((r) => setTimeout(r, 250));
+          const openMap = await listOpenWindowsByCachePath();
+          const pids = openMap.get(cachePath) || [];
+          if (pids.length > 0) {
+            closedByProcess = await closeWindowPids(pids);
+          }
+        }
+      } catch {
+        // Ignore process fallback lookup errors
+      }
+
+      if (apiErr && !closedByProcess) {
+        throw apiErr;
+      }
+      sendJson(res, 200, { ok: true, data: apiData, closedByProcess });
       return;
     }
 
     if (pathname === '/opened') {
-      const opened = await callIxApi('/profile-opened-list', {});
-      const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
-      const openedIds = list.map((item) => String(item?.profile_id ?? '')).filter(Boolean);
-      sendJson(res, 200, { ok: true, openedIds });
+      const idSet = new Set();
+      try {
+        const opened = await callIxApi('/profile-opened-list', {});
+        const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
+        for (const item of list) {
+          const pid = String(item?.profile_id ?? '').trim();
+          if (pid) idSet.add(pid);
+        }
+      } catch {
+        // Continue with process check below
+      }
+
+      try {
+        const [openWindows, maps] = await Promise.all([
+          listOpenWindowsByCachePath(),
+          getProfileCacheMaps(),
+        ]);
+        for (const cp of openWindows.keys()) {
+          const pid = maps.byCachePath.get(cp);
+          if (pid) idSet.add(pid);
+        }
+      } catch {
+        // Ignore process inspection failure
+      }
+
+      sendJson(res, 200, { ok: true, openedIds: Array.from(idSet) });
       return;
     }
 
@@ -147,7 +287,15 @@ const server = http.createServer(async (req, res) => {
       }
       const opened = await callIxApi('/profile-opened-list', {});
       const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
-      const isOpen = list.some((item) => String(item?.profile_id) === String(profileId));
+      let isOpen = list.some((item) => String(item?.profile_id) === String(profileId));
+      if (!isOpen) {
+        const [openWindows, maps] = await Promise.all([
+          listOpenWindowsByCachePath(),
+          getProfileCacheMaps(),
+        ]);
+        const cp = maps.byProfileId.get(String(profileId));
+        if (cp && openWindows.has(cp)) isOpen = true;
+      }
       sendJson(res, 200, { ok: true, status: isOpen ? 'open' : 'closed' });
       return;
     }

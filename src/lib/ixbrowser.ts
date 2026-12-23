@@ -103,39 +103,33 @@ export async function stopIxBrowserProfile(profileId: string): Promise<void> {
   );
 }
 
-export async function fetchOpenedIxProfileIds(): Promise<Set<string>> {
-  let bridgeReturned404 = false;
+export async function fetchOpenedIxProfileIds(): Promise<{ ok: boolean; ids: Set<string> }> {
   try {
     const res = await fetch(`${BRIDGE_URL}/opened`, {
       method: 'GET',
       credentials: 'omit',
     });
-    if (res.status === 404) {
-      bridgeReturned404 = true;
-    } else if (res.ok) {
+    if (res.ok) {
       const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         openedIds?: Array<string | number>;
       };
       if (body.ok !== false && Array.isArray(body.openedIds)) {
-        return new Set(body.openedIds.map((id) => String(id)));
+        return { ok: true, ids: new Set(body.openedIds.map((id) => String(id))) };
       }
     }
   } catch (err) {
-    if (!isBridgeNetworkError(err)) return new Set();
+    if (!isBridgeNetworkError(err)) return { ok: false, ids: new Set() };
   }
 
-  if (!bridgeReturned404) {
-    // Try direct API fallback if bridge wasn't reachable at all
-  }
   try {
     const data = await invokeDirectIxApi<
       Array<{ profile_id?: number | string }> | { data?: Array<{ profile_id?: number | string }> }
     >('/profile-opened-list', {}, 'Could not list open profiles');
     const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
-    return new Set(list.map((item) => String(item?.profile_id ?? '')).filter(Boolean));
+    return { ok: true, ids: new Set(list.map((item) => String(item?.profile_id ?? '')).filter(Boolean)) };
   } catch {
-    return new Set();
+    return { ok: false, ids: new Set() };
   }
 }
 

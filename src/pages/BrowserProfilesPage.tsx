@@ -103,6 +103,7 @@ export function BrowserProfilesPage() {
   const [syncingIx, setSyncingIx] = useState(false);
   const [openedProfileIds, setOpenedProfileIds] = useState<Set<string>>(() => new Set());
   const [stoppingProfileId, setStoppingProfileId] = useState<string | null>(null);
+  const pendingOpenUntilRef = useRef<Map<string, number>>(new Map());
   const [deleteTarget, setDeleteTarget] = useState<
     { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
   >(null);
@@ -256,17 +257,39 @@ export function BrowserProfilesPage() {
   }, [addedDateFilter, allProfiles, profileView, searchInput, sorting, todayKey]);
 
   const refreshOpenedProfiles = useCallback(async () => {
-    const ids = await fetchOpenedIxProfileIds();
-    setOpenedProfileIds(ids);
+    const res = await fetchOpenedIxProfileIds();
+    if (!res.ok) return;
+    const now = Date.now();
+    const merged = new Set(res.ids);
+    for (const [id, until] of pendingOpenUntilRef.current.entries()) {
+      if (until > now) {
+        merged.add(id);
+      } else {
+        pendingOpenUntilRef.current.delete(id);
+      }
+    }
+    setOpenedProfileIds(merged);
   }, []);
 
   useEffect(() => {
     void refreshOpenedProfiles();
-    const onFocus = () => {
-      void refreshOpenedProfiles();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshOpenedProfiles();
+      }
     };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshOpenedProfiles();
+      }
+    }, 5000);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [refreshOpenedProfiles]);
 
   const handleLaunch = useCallback(
@@ -277,12 +300,14 @@ export function BrowserProfilesPage() {
       }
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
+        const ixId = String(p.ix_profile_id);
+        pendingOpenUntilRef.current.set(ixId, Date.now() + 8000);
         setOpenedProfileIds((prev) => {
           const next = new Set(prev);
-          next.add(String(p.ix_profile_id));
+          next.add(ixId);
           return next;
         });
-        window.setTimeout(() => void refreshOpenedProfiles(), 700);
+        window.setTimeout(() => void refreshOpenedProfiles(), 1800);
         const who = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
         const nowIso = new Date().toISOString();
         const prevHistory = Array.isArray(p.launch_history) ? p.launch_history : [];
@@ -331,9 +356,11 @@ export function BrowserProfilesPage() {
       setStoppingProfileId(p.id);
       try {
         await stopIxBrowserProfile(p.ix_profile_id);
+        const ixId = String(p.ix_profile_id);
+        pendingOpenUntilRef.current.delete(ixId);
         setOpenedProfileIds((prev) => {
           const next = new Set(prev);
-          next.delete(String(p.ix_profile_id));
+          next.delete(ixId);
           return next;
         });
         toast(`Closed ${p.profile_name}`);
