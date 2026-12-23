@@ -9,11 +9,11 @@ interface TopBarProps {
 }
 
 const ROUTE_BREADCRUMBS: Record<string, { section: string; label: string }> = {
-  '/raw-posts': { section: 'Workspace', label: 'Raw Posts' },
-  '/initial-leads': { section: 'Workspace', label: 'Initial Leads' },
-  '/technicians': { section: 'Workspace', label: 'Technicians' },
-  '/browser-profiles': { section: 'Workspace', label: 'Browser Profiles' },
-  '/map': { section: 'Workspace', label: 'Coverage Map' },
+  '/raw-posts': { section: 'Lead operations', label: 'Raw Posts' },
+  '/initial-leads': { section: 'Lead operations', label: 'Initial Leads' },
+  '/technicians': { section: 'Lead operations', label: 'Technicians' },
+  '/browser-profiles': { section: 'Lead operations', label: 'Browser Profiles' },
+  '/map': { section: 'Lead operations', label: 'Coverage Map' },
   '/settings': { section: 'Administration', label: 'Settings' },
 };
 

@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
-import { CommandPalette } from './CommandPalette';
 import { ChatProvider } from '../contexts/ChatContext';
+
+const CommandPalette = lazy(() =>
+  import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
 
 const SIDEBAR_STORAGE_KEY = 'reeses.ui.sidebarCollapsed';
 
@@ -76,7 +79,11 @@ export function AppShell() {
             <Outlet />
           </main>
         </div>
-        <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+        {cmdOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+          </Suspense>
+        )}
       </div>
     </ChatProvider>
   );

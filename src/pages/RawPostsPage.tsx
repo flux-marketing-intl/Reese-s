@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -8,6 +8,8 @@ import * as Popover from '@radix-ui/react-popover';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   ExternalLink,
   Filter,
@@ -39,6 +41,8 @@ import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
 import { Button } from '../components/ui/Primitives';
 import { PostPicturesGallery } from '../components/ui/PostPicturesGallery';
 import { StatusDot } from '../components/ui/StatusDot';
+import { IntakeOverview } from '../components/raw-posts/IntakeOverview';
+import { RAW_POST_PAGE_SIZE, useRawPostList } from '../components/raw-posts/useRawPostList';
 import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
 import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetailsDialog';
 import {
@@ -55,8 +59,6 @@ import {
   type RawPostSummary,
 } from '../types/database';
 
-const PAGE_SIZE = 200;
-
 const COLUMN_OPTIONS = [
   { id: 'name', label: 'Name' },
   { id: 'area', label: 'Area' },
@@ -72,11 +74,6 @@ const COLUMN_OPTIONS = [
   { id: 'section_changed_by_name', label: 'Moved By' },
   { id: 'section_changed_at', label: 'Moved At' },
 ];
-
-interface KeysetCursor {
-  captured_at: string;
-  id: number;
-}
 
 export function RawPostsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -99,7 +96,6 @@ export function RawPostsPage() {
     next.delete('openId');
     setSearchParams(next, { replace: true });
     setPage(1);
-    setCursorStack({});
     setSelectedIds(new Set());
   };
 
@@ -110,12 +106,12 @@ export function RawPostsPage() {
   const [areaFilter, setAreaFilter] = useState<string>('');
   const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [accountFilter, setAccountFilter] = useState<string>('');
+  const [filterOptionsRequested, setFilterOptionsRequested] = useState(false);
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
 
   // Pagination & Sorting
   const [page, setPage] = useState(1);
-  const [cursorStack, setCursorStack] = useState<Record<number, KeysetCursor>>({});
   const [sorting, setSorting] = useState<SortingState>([{ id: 'captured_at', desc: true }]);
 
   // Selection, Drawer & Modals
@@ -170,7 +166,7 @@ export function RawPostsPage() {
     const t = window.setTimeout(() => {
       setDebouncedSearch(searchInput.trim());
       setPage(1);
-      setCursorStack({});
+      setSelectedIds(new Set());
     }, 240);
     return () => window.clearTimeout(t);
   }, [searchInput]);
@@ -178,15 +174,20 @@ export function RawPostsPage() {
   // Reset pagination when filters/sort change
   const resetPage = useCallback(() => {
     setPage(1);
-    setCursorStack({});
+    setSelectedIds(new Set());
+    setActiveRowId(null);
   }, []);
+
+  useEffect(() => {
+    resetPage();
+  }, [activeSection, resetPage]);
 
   // Summary counts RPC
   const tz = useMemo(() => getViewerTimeZone(), []);
   const summaryQuery = useQuery<RawPostSummary>({
     queryKey: ['raw_posts_summary', tz],
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_raw_post_summary', { p_tz: tz });
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_raw_post_summary', { p_tz: tz }).abortSignal(signal);
       if (error) throw error;
       return data as RawPostSummary;
     },
@@ -205,7 +206,7 @@ export function RawPostsPage() {
       dateFrom,
       dateTo,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await supabase.rpc('get_raw_post_pending_count', {
         p_section: activeSection,
         p_search: debouncedSearch || null,
@@ -215,7 +216,7 @@ export function RawPostsPage() {
         p_account: accountFilter || null,
         p_date_from: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : null,
         p_date_to: dateTo ? new Date(`${dateTo}T23:59:59.999`).toISOString() : null,
-      });
+      }).abortSignal(signal);
       if (error) throw error;
       return Number(data ?? 0);
     },
@@ -240,6 +241,7 @@ export function RawPostsPage() {
     accounts: string[];
   }>({
     queryKey: ['raw_posts_filter_options'],
+    enabled: filterOptionsRequested,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await supabase.rpc('get_raw_post_filter_options');
@@ -252,93 +254,22 @@ export function RawPostsPage() {
     },
   });
 
-  const isDefaultSort =
-    sorting.length === 1 && sorting[0].id === 'captured_at' && sorting[0].desc === true;
   const needsExactCount = Boolean(
     statusFilter || areaFilter || keywordFilter || accountFilter || dateFrom || dateTo || debouncedSearch,
   );
 
-  // Main paginated query (explicit lean columns; heavy duplicate_snapshot is fetched on demand in DuplicateDetailsDialog)
-  const postsQuery = useQuery<{ rows: RawPost[]; total: number | null }>({
-    queryKey: [
-      'raw_posts_list',
-      activeSection,
-      debouncedSearch,
-      statusFilter,
-      areaFilter,
-      keywordFilter,
-      accountFilter,
-      dateFrom,
-      dateTo,
-      page,
-      sorting,
-    ],
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const columns =
-        'id, name, area, post_text, post_link, post_images, canonical_post_id, canonical_post_link, status, section, posted_at, captured_at, included_keyword, account, account_area, ai_classified_at, duplicate_detected, duplicate_match_type, duplicate_reason, duplicate_of_post_id, section_changed_by, section_changed_by_name, section_changed_at, previous_section, phone_lookup_status, phone_lookup_results, phone_lookup_at, phone_lookup_error, created_at, updated_at';
-      let query = supabase
-        .from('raw_posts')
-        .select(columns, needsExactCount ? { count: 'exact' } : undefined);
-
-      query = query.eq('section', activeSection);
-      if (statusFilter) {
-        query = query.eq('status', statusFilter);
-      }
-      if (areaFilter) {
-        query = query.eq('area', areaFilter);
-      }
-      if (keywordFilter) {
-        query = query.eq('included_keyword', keywordFilter);
-      }
-      if (accountFilter) {
-        query = query.eq('account', accountFilter);
-      }
-      if (dateFrom) {
-        query = query.gte('captured_at', new Date(`${dateFrom}T00:00:00`).toISOString());
-      }
-      if (dateTo) {
-        query = query.lte('captured_at', new Date(`${dateTo}T23:59:59.999`).toISOString());
-      }
-      if (debouncedSearch) {
-        const escaped = debouncedSearch.replace(/[,()]/g, '');
-        query = query.or(
-          `post_text.ilike.%${escaped}%,name.ilike.%${escaped}%,account.ilike.%${escaped}%`,
-        );
-      }
-
-      const sortCol = sorting[0]?.id || 'captured_at';
-      const sortAsc = sorting[0] ? !sorting[0].desc : false;
-      query = query.order(sortCol, { ascending: sortAsc }).order('id', { ascending: sortAsc });
-
-      // Keyset cursor pagination on default sort when navigating sequentially
-      const cursorForPage = isDefaultSort && page > 1 ? cursorStack[page] : undefined;
-      if (cursorForPage) {
-        query = query
-          .or(
-            `captured_at.lt.${cursorForPage.captured_at},and(captured_at.eq.${cursorForPage.captured_at},id.lt.${cursorForPage.id})`,
-          )
-          .limit(PAGE_SIZE);
-      } else {
-        const from = (page - 1) * PAGE_SIZE;
-        const to = from + PAGE_SIZE - 1;
-        query = query.range(from, to);
-      }
-
-      const { data, count, error } = await query;
-      if (error) throw error;
-      const rows = (data ?? []) as RawPost[];
-
-      if (isDefaultSort && rows.length === PAGE_SIZE) {
-        const last = rows[rows.length - 1];
-        setCursorStack((prev) => ({
-          ...prev,
-          [page + 1]: { captured_at: last.captured_at, id: last.id },
-        }));
-      }
-
-      return { rows, total: needsExactCount ? (count ?? 0) : null };
-    },
+  const postsQuery = useRawPostList({
+    activeSection,
+    debouncedSearch,
+    statusFilter,
+    areaFilter,
+    keywordFilter,
+    accountFilter,
+    dateFrom,
+    dateTo,
+    page,
+    sorting,
+    needsExactCount: needsExactCount || summaryQuery.isError,
   });
 
   // Open specific post if ?openId= is passed (e.g. from Command Palette)
@@ -353,17 +284,20 @@ export function RawPostsPage() {
       setActiveRowId(existing.id);
       return;
     }
+    const controller = new AbortController();
     supabase
       .from('raw_posts')
       .select('*')
       .eq('id', idNum)
+      .abortSignal(controller.signal)
       .maybeSingle()
       .then(({ data }) => {
-        if (data) {
+        if (data && !controller.signal.aborted) {
           setDrawerPost(data as RawPost);
           setActiveRowId(data.id);
         }
       });
+    return () => controller.abort();
   }, [openIdParam, postsQuery.data?.rows]);
 
   // Linked Initial Leads & Section History for the currently open drawer post
@@ -1272,26 +1206,47 @@ export function RawPostsPage() {
   const pendingCount = pendingCountQuery.data;
   const autoStatus = autoStatusQuery.data;
   const rows = postsQuery.data?.rows ?? [];
-  const totalRows = needsExactCount
-    ? (postsQuery.data?.total ?? 0)
-    : (summary?.sections?.[activeSection] ?? postsQuery.data?.total ?? rows.length);
+  const knownTotal = needsExactCount
+    ? postsQuery.data?.total
+    : summary?.sections?.[activeSection] ?? postsQuery.data?.total;
+  const totalRows = knownTotal ?? rows.length;
+  const drawerIndex = drawerPost ? rows.findIndex((post) => post.id === drawerPost.id) : -1;
+
+  useEffect(() => {
+    if (knownTotal == null) return;
+    const lastPage = Math.max(1, Math.ceil(knownTotal / RAW_POST_PAGE_SIZE));
+    if (page > lastPage) setPage(lastPage);
+  }, [knownTotal, page]);
+
+  const openPost = (post: RawPost) => {
+    if (searchParams.has('openId')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('openId');
+      setSearchParams(next, { replace: true });
+    }
+    setActiveRowId(post.id);
+    setDrawerPost(post);
+  };
+
+  const selectCaptureDay = (date: string) => {
+    const next = dateFrom === date && dateTo === date ? '' : date;
+    setDateFrom(next);
+    setDateTo(next);
+    resetPage();
+  };
 
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
-      {/* Page Header */}
-      <div className="shrink-0 px-4 md:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="text-[19px] font-semibold tracking-[-0.02em] text-[var(--text)]">
-            Raw Posts
-          </h1>
-          <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
-            {summary
-              ? `${summary.total.toLocaleString()} posts · ${summary.captured_today.toLocaleString()} captured today`
-              : 'Loading counts...'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <IntakeOverview
+        section={activeSection}
+        onSectionChange={setActiveSection}
+        summary={summary}
+        summaryError={summaryQuery.isError}
+        onRetry={() => void summaryQuery.refetch()}
+        onDaySelect={selectCaptureDay}
+        selectedDay={dateFrom === dateTo ? dateFrom : null}
+        status={
+          <>
           {anyPhoneLookupRunning && (
             <span className="font-mono-tabular text-[12px] text-[var(--accent)]">
               Phones: {activePhoneLookupIds.size} finding
@@ -1341,47 +1296,9 @@ export function RawPostsPage() {
             )}
           </div>
         )}
-        </div>
-      </div>
-
-      {/* Section Tabs */}
-      <div className="shrink-0 px-4 md:px-6 border-b border-[var(--hairline)] overflow-x-auto no-scrollbar">
-        <div role="tablist" aria-label="Raw post sections" className="flex items-center gap-5 min-w-max">
-          {RAW_POST_SECTIONS.map((sec) => {
-            const isActive = activeSection === sec;
-            const count = summary?.sections?.[sec];
-            return (
-              <button
-                key={sec}
-                role="tab"
-                type="button"
-                aria-selected={isActive}
-                onClick={() => setActiveSection(sec)}
-                className={`relative flex items-center gap-1.5 py-2.5 max-md:min-h-[44px] text-[13px] whitespace-nowrap cursor-pointer transition-ui ${
-                  isActive
-                    ? 'font-semibold text-[var(--accent)]'
-                    : 'font-medium text-[var(--muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <span>{sec}</span>
-                <span
-                  className={`font-mono-tabular text-[11.5px] ${
-                    isActive ? 'text-[var(--accent)]/80' : 'text-[var(--muted)]'
-                  }`}
-                >
-                  {count !== undefined ? count.toLocaleString() : '—'}
-                </span>
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 right-0 h-[2px] rounded-full bg-[var(--accent)]"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* Toolbar OR Bulk Action Bar */}
       <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
@@ -1493,7 +1410,7 @@ export function RawPostsPage() {
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0 max-md:contents">
               <div className="relative w-full sm:w-64">
                 <Search
                   size={14}
@@ -1512,7 +1429,7 @@ export function RawPostsPage() {
               </div>
 
               {/* Filter Popover */}
-              <Popover.Root>
+              <Popover.Root onOpenChange={(open) => { if (open) setFilterOptionsRequested(true); }}>
                 <Popover.Trigger asChild>
                   <Button size="sm" variant="secondary">
                     <Filter size={13} strokeWidth={1.75} className="text-[var(--muted)]" />
@@ -1551,6 +1468,18 @@ export function RawPostsPage() {
                         </button>
                       )}
                     </div>
+                    {filterOptionsQuery.isLoading && (
+                      <p role="status" className="text-[var(--muted)]">Loading filter options…</p>
+                    )}
+                    {filterOptionsQuery.isError && (
+                      <button
+                        type="button"
+                        className="text-[var(--accent)] underline underline-offset-2 cursor-pointer"
+                        onClick={() => void filterOptionsQuery.refetch()}
+                      >
+                        Filter options unavailable. Retry
+                      </button>
+                    )}
 
                     <div>
                       <label className="mb-1 block text-[11.5px] font-medium text-[var(--muted)]">Status</label>
@@ -1757,7 +1686,7 @@ export function RawPostsPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 max-md:contents">
               <ColumnVisibilityMenu
                 columns={COLUMN_OPTIONS}
                 visibility={columnVisibility}
@@ -1800,10 +1729,7 @@ export function RawPostsPage() {
         onSelectedIdsChange={setSelectedIds}
         activeRowId={activeRowId}
         onActiveRowChange={(r) => setActiveRowId(r?.id ?? null)}
-        onOpenRow={(r) => {
-          setActiveRowId(r.id);
-          setDrawerPost(r);
-        }}
+        onOpenRow={openPost}
         onFocusSearch={() => searchInputRef.current?.focus()}
         loading={postsQuery.isLoading}
         error={postsQuery.isError ? (postsQuery.error as Error).message : null}
@@ -1904,9 +1830,12 @@ export function RawPostsPage() {
 
       <PaginationBar
         page={page}
-        pageSize={PAGE_SIZE}
+        pageSize={RAW_POST_PAGE_SIZE}
         totalCount={totalRows}
-        onPageChange={(nextPage) => setPage(nextPage)}
+        onPageChange={(nextPage) => {
+          setPage(nextPage);
+          setActiveRowId(null);
+        }}
       />
 
       {/* Detail Drawer */}
@@ -1993,6 +1922,30 @@ export function RawPostsPage() {
       >
         {drawerPost && (
           <>
+            {drawerIndex >= 0 && (
+              <div className="intake-review-nav" aria-label="Review posts in this page">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={drawerIndex === 0}
+                  onClick={() => openPost(rows[drawerIndex - 1])}
+                >
+                  <ChevronLeft size={15} aria-hidden="true" /> Previous
+                </Button>
+                <span aria-live="polite">
+                  {drawerIndex + 1} / {rows.length}
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={drawerIndex === rows.length - 1}
+                  onClick={() => openPost(rows[drawerIndex + 1])}
+                >
+                  Next <ChevronRight size={15} aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+
             {/* Quick Controls */}
             <div className="grid grid-cols-2 gap-3 pb-4 border-b border-[var(--hairline)]">
               <div>
