@@ -23,10 +23,22 @@ Deno.serve(async (req) => {
   const { data, error } = await db.rpc('claim_first_message_jobs_v2');
   if (error) return Response.json({ error: 'Could not claim draft jobs' }, { status: 500 });
   const jobs = (data ?? []) as DraftJob[];
+  if (!jobs.length) return Response.json({ ok: true, attempted: 0, saved: 0 });
+
+  const { data: leadImages, error: imagesError } = await db
+    .from('initial_leads')
+    .select('id, raw_posts(post_images)')
+    .in('id', jobs.map(({ lead_id }) => lead_id));
+  if (imagesError) console.warn('[first-message-draft] photo counts unavailable', { code: imagesError.code });
+  const photoCounts = new Map((leadImages ?? []).map((row) => {
+    const rawPost = row.raw_posts as { post_images?: unknown[] } | { post_images?: unknown[] }[] | null;
+    const post = Array.isArray(rawPost) ? rawPost[0] : rawPost;
+    return [Number(row.id), post?.post_images?.length ?? 0];
+  }));
   const outcomes = await Promise.all(jobs.map(async (job) => {
     let message: string | null = null;
     try {
-      message = await draftFirstMessage(apiKey, job);
+      message = await draftFirstMessage(apiKey, { ...job, supplied_photo_count: photoCounts.get(job.lead_id) });
     } catch (draftError) {
       console.warn('[first-message-draft] generation failed', { leadId: job.lead_id, type: (draftError as Error).name });
     }
