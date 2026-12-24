@@ -11,10 +11,13 @@ interface QuickChatButtonProps {
   name: string;
   /** Show the time of the last message next to the icon. */
   showTime?: boolean;
+  showFirstMessageStatus?: boolean;
   className?: string;
 }
 
-export function QuickChatButton({ phone, name, showTime = true, className = '' }: QuickChatButtonProps) {
+export function QuickChatButton({
+  phone, name, showTime = true, showFirstMessageStatus = false, className = '',
+}: QuickChatButtonProps) {
   const { openChat } = useChat();
   const e164 = normalizeUsPhone(phone);
   const summary = useChatSummary(e164);
@@ -34,27 +37,32 @@ export function QuickChatButton({ phone, name, showTime = true, className = '' }
   }
 
   const unread = isChatUnread(summary.data);
+  const incoming = summary.data?.last_direction === 'incoming';
+  const needsFirstMessage = showFirstMessageStatus && summary.isSuccess && !summary.data?.last_outgoing_at;
+  const status = unread ? 'Unread message' : incoming ? 'Last message from contact' : needsFirstMessage ? 'First message not sent' : '';
   const age = showTime ? shortAge(summary.data?.last_message_at) : '';
 
   return (
     <button
       type="button"
-      aria-label={unread ? `Open chat with ${name} (unread reply)` : `Open chat with ${name}`}
-      title={unread ? 'New reply' : 'Quick Chat'}
+      aria-label={status ? `Open chat with ${name} (${status.toLowerCase()})` : `Open chat with ${name}`}
+      title={status || 'Quick Chat'}
       onClick={(e) => {
         e.stopPropagation();
         openChat({ phone: e164, name });
       }}
-      className={`relative inline-flex h-7 max-md:min-h-[40px] max-md:min-w-[40px] max-md:justify-center shrink-0 items-center gap-1 rounded-lg px-1.5 max-md:px-2 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] cursor-pointer transition-ui ${
-        unread ? 'bg-[var(--accent-subtle)] text-[var(--accent)]' : ''
+      className={`relative inline-flex h-7 max-md:min-h-[40px] max-md:min-w-[40px] max-md:justify-center shrink-0 items-center gap-1 rounded-lg px-1.5 max-md:px-2 hover:bg-[var(--surface-hover)] cursor-pointer transition-ui ${
+        needsFirstMessage ? 'text-[var(--accent)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
       } ${className}`}
     >
-      <MessageSquare size={14} strokeWidth={unread ? 2 : 1.75} />
+      <MessageSquare size={14} strokeWidth={needsFirstMessage || unread ? 2 : 1.75} />
       {age && <span className="font-mono-tabular text-[11px]">{age}</span>}
-      {unread && (
+      {(unread || incoming) && (
         <span
           aria-hidden="true"
-          className="absolute right-0.5 top-0.5 md:-right-0.5 md:-top-0.5 h-2 w-2 rounded-full bg-[var(--status-brick)] ring-2 ring-[var(--surface)]"
+          className={`absolute right-0.5 top-0.5 md:-right-0.5 md:-top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--surface)] ${
+            unread ? 'bg-[var(--status-brick)]' : 'bg-[var(--status-ochre)]'
+          }`}
         />
       )}
     </button>

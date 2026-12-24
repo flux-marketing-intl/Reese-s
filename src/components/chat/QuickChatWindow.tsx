@@ -213,11 +213,18 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   }, []);
 
   useEffect(() => {
-    if (!conv || minimized || document.hidden || !unread) return;
+    if (!conv || minimized || !unread) return;
     const key = `${conv.id}:${conv.last_incoming_at}`;
-    if (markedRef.current === key) return;
-    markedRef.current = key;
-    markRead.mutate(conv.id);
+    const markVisibleChatRead = () => {
+      if (document.hidden || markedRef.current === key) return;
+      markedRef.current = key;
+      markRead.mutate(conv.id, {
+        onError: () => { if (markedRef.current === key) markedRef.current = null; },
+      });
+    };
+    markVisibleChatRead();
+    document.addEventListener('visibilitychange', markVisibleChatRead);
+    return () => document.removeEventListener('visibilitychange', markVisibleChatRead);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv?.id, conv?.last_incoming_at, conv?.last_read_at, conv?.last_direction, minimized, unread]);
 

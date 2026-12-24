@@ -12,6 +12,7 @@ import {
   Plus,
   Rows3,
   Search,
+  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -115,6 +116,7 @@ export function TechniciansPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [areaFilter, setAreaFilter] = useState('');
   const [serviceFilter, setServiceFilter] = useState('');
+  const [newBusinessesOnly, setNewBusinessesOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [sorting, setSorting] = useState<SortingState>([{ id: 'created_at', desc: true }]);
 
@@ -127,12 +129,18 @@ export function TechniciansPage() {
   const [importSelection, setImportSelection] = useState<{ scope: string; ids: Set<number | string> }>();
   const [bulkDeleteIds, setBulkDeleteIds] = useState<number[]>([]);
   const [deletingImports, setDeletingImports] = useState(false);
+  const [sendingImportMessages, setSendingImportMessages] = useState(false);
   const [selectingAll, setSelectingAll] = useState(false);
   const selectAllRequest = useRef<AbortController | null>(null);
 
   const searchTerm = debouncedSearch.replace(/[,()]/g, '');
-  const importFilters = { p_search: debouncedSearch, p_area: areaFilter, p_service: serviceFilter };
-  const selectionScope = JSON.stringify([showImports, debouncedSearch, areaFilter, serviceFilter]);
+  const importFilters = {
+    p_search: debouncedSearch,
+    p_area: areaFilter,
+    p_service: serviceFilter,
+    p_new_only: newBusinessesOnly,
+  };
+  const selectionScope = JSON.stringify([showImports, importFilters]);
   const canSelectImports = showImports && isAdmin;
   const selectedImports = importSelection?.scope === selectionScope ? importSelection.ids : EMPTY_SELECTION;
 
@@ -166,6 +174,7 @@ export function TechniciansPage() {
     setSorting([{ id: 'created_at', desc: true }]);
     setAreaFilter('');
     setServiceFilter('');
+    setNewBusinessesOnly(false);
     setActiveRowId(null);
   }, [showImports]);
 
@@ -217,9 +226,10 @@ export function TechniciansPage() {
   });
 
   const techsQuery = useQuery<{ rows: TechnicianRow[]; total: number }>({
-    queryKey: ['technicians_list', showImports, debouncedSearch, areaFilter, serviceFilter, page, sorting],
+    queryKey: ['technicians_list', showImports, showImports && newBusinessesOnly, debouncedSearch, areaFilter, serviceFilter, page, sorting],
     placeholderData: (previous, query) =>
       query?.queryKey[1] === showImports ? keepPreviousData(previous) : undefined,
+    refetchInterval: showImports && newBusinessesOnly ? 60_000 : false,
     queryFn: async ({ signal }) => {
       let query = showImports
         ? supabase.rpc('filter_technician_imports', importFilters, { count: 'exact' })
@@ -437,6 +447,31 @@ export function TechniciansPage() {
     }
   };
 
+  const handleSendImportMessages = async () => {
+    if (!canSelectImports || !selectedImports.size || selectionBusy) return;
+    const ids = Array.from(selectedImports, Number);
+    setSendingImportMessages(true);
+    try {
+      const { data, error } = await supabase.rpc('chat_queue_technician_first_messages', { p_ids: ids });
+      if (error) throw error;
+      const queued = Number(data);
+      const skipped = ids.length - queued;
+      if (!queued) {
+        toast('No first messages queued. Check for a valid number and an unsent first message.', 'error');
+        return;
+      }
+      const message = queued === 1 ? '1 first message queued' : `${queued.toLocaleString()} first messages queued`;
+      toast(skipped ? `${message}. ${skipped.toLocaleString()} businesses skipped.` : message);
+      setImportSelection((current) => current?.scope === selectionScope ? undefined : current);
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation'] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'outbox'] });
+    } catch {
+      toast('Could not queue first messages. Try again.', 'error');
+    } finally {
+      setSendingImportMessages(false);
+    }
+  };
+
   const columns = useMemo<ColumnDef<TechnicianRow, unknown>[]>(
     () => [
       {
@@ -475,6 +510,7 @@ export function TechniciansPage() {
                 <QuickChatButton
                   phone={row.original.phone_number}
                   name={row.original.tech_name || row.original.business_name}
+                  showFirstMessageStatus
                 />
                 <button
                   type="button"
@@ -594,8 +630,8 @@ export function TechniciansPage() {
   })), [columns, visibleColumnOptions]);
   const rows = techsQuery.data?.rows ?? [];
   const totalRows = techsQuery.data?.total ?? 0;
-  const activeFiltersCount = [areaFilter, serviceFilter].filter(Boolean).length;
-  const selectionBusy = selectingAll || deletingImports || techsQuery.isPlaceholderData
+  const activeFiltersCount = [areaFilter, serviceFilter, showImports && newBusinessesOnly].filter(Boolean).length;
+  const selectionBusy = selectingAll || deletingImports || sendingImportMessages || techsQuery.isPlaceholderData
     || searchInput.trim() !== debouncedSearch;
 
   useEffect(() => {
@@ -688,6 +724,7 @@ export function TechniciansPage() {
                       onClick={() => {
                         setAreaFilter('');
                         setServiceFilter('');
+                        setNewBusinessesOnly(false);
                         setPage(1);
                       }}
                       className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
@@ -762,6 +799,20 @@ export function TechniciansPage() {
                     )}
                   </select>
                 </div>
+                {showImports && (
+                  <label className="flex cursor-pointer items-center gap-2 text-[var(--text)]">
+                    <input
+                      type="checkbox"
+                      checked={newBusinessesOnly}
+                      onChange={(e) => {
+                        setNewBusinessesOnly(e.target.checked);
+                        setPage(1);
+                      }}
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    New businesses
+                  </label>
+                )}
               </Popover.Content>
             </Popover.Portal>
           </Popover.Root>
@@ -791,6 +842,20 @@ export function TechniciansPage() {
             >
               <span className="text-[var(--muted)]">Service:</span>
               <span className="font-medium">{serviceFilter}</span>
+              <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
+            </button>
+          )}
+          {showImports && newBusinessesOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                setNewBusinessesOnly(false);
+                setPage(1);
+              }}
+              className="inline-flex h-8 max-md:h-10 items-center gap-1.5 rounded-lg border border-[var(--hairline)] bg-[var(--surface)] px-2.5 text-[12px] cursor-pointer hover:bg-[var(--surface-hover)] hover:border-[var(--border-strong)] transition-ui"
+              aria-label="Remove New businesses filter"
+            >
+              <span className="font-medium">New businesses</span>
               <X size={12} strokeWidth={1.75} className="text-[var(--muted)]" />
             </button>
           )}
@@ -838,13 +903,22 @@ export function TechniciansPage() {
           </Button>
           {selectedImports.size > 0 && (
             <>
+              <Button
+                size="sm"
+                disabled={selectionBusy}
+                onClick={() => void handleSendImportMessages()}
+                title="Send Hi, Is this [Business name]? to selected businesses with no first message"
+              >
+                <Send size={13} aria-hidden="true" />
+                {sendingImportMessages ? 'Queuing…' : 'Send first message'}
+              </Button>
               <span className="text-[12px] text-[var(--muted)]" role="status">
                 {selectedImports.size.toLocaleString()} selected
               </span>
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={selectingAll || deletingImports}
+                disabled={selectingAll || deletingImports || sendingImportMessages}
                 onClick={() => setImportSelection(undefined)}
               >
                 Clear selection
@@ -889,15 +963,16 @@ export function TechniciansPage() {
           ? 'Businesses sent from Cherry Pie will appear here.'
           : showImports ? 'No imported businesses match the current filters.' : 'No technicians match the current filters.'}
         emptyActionLabel={
-          searchInput.trim() || areaFilter || serviceFilter ? 'Reset search & filters' : undefined
+          searchInput.trim() || activeFiltersCount ? 'Reset search & filters' : undefined
         }
         onEmptyAction={
-          searchInput.trim() || areaFilter || serviceFilter
+          searchInput.trim() || activeFiltersCount
             ? () => {
                 setSearchInput('');
                 setDebouncedSearch('');
                 setAreaFilter('');
                 setServiceFilter('');
+                setNewBusinessesOnly(false);
                 setPage(1);
               }
             : undefined
@@ -943,6 +1018,7 @@ export function TechniciansPage() {
                     <QuickChatButton
                       phone={tech.phone_number}
                       name={tech.tech_name || tech.business_name}
+                      showFirstMessageStatus
                     />
                   </div>
                 )}
@@ -1061,6 +1137,7 @@ export function TechniciansPage() {
                   <QuickChatButton
                     phone={drawerTech.phone_number}
                     name={drawerTech.tech_name || drawerTech.business_name}
+                    showFirstMessageStatus
                   />
                 </dd>
               </div>

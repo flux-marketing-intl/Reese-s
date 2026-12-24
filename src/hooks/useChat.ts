@@ -81,7 +81,7 @@ export function useChatRealtime() {
     const channel = supabase
       .channel('chat-conversations-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_conversations' }, () => {
-        invalidate([['chat', 'summary'], ['chat', 'conversation']]);
+        invalidate([['chat', 'summary'], ['chat', 'conversation'], ['technicians_list', true, true]]);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_bridge_status' }, () => {
         invalidate([['chat', 'bridge']]);

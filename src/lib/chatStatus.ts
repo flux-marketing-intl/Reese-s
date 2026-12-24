@@ -5,12 +5,11 @@ const ms = (value: string | null | undefined) => {
   return Number.isFinite(t) ? t : 0;
 };
 
-/** The contact sent the newest message and nobody has opened the chat since. */
+/** The contact sent a message that nobody has opened the chat since. */
 export function isChatUnread(
-  c: Pick<ChatConversationSummary, 'last_direction' | 'last_incoming_at' | 'last_read_at'> | null | undefined,
+  c: Pick<ChatConversationSummary, 'last_incoming_at' | 'last_read_at'> | null | undefined,
 ): boolean {
-  if (!c || c.last_direction !== 'incoming') return false;
-  return ms(c.last_incoming_at) > ms(c.last_read_at);
+  return ms(c?.last_incoming_at) > ms(c?.last_read_at);
 }
 
 /** Compact age for a button: "now", "5m", "3h", "2d", "4w". */
