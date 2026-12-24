@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
+  LoaderCircle,
   Pencil,
   Plus,
   Rows3,
@@ -41,6 +42,8 @@ import {
 const PAGE_SIZE = 200;
 
 type StatusFilter = 'All' | LeadStatus;
+type DraftProgress = 'idle' | 'queued' | 'drafting' | 'retrying' | 'failed' | 'ready';
+const ACTIVE_DRAFT_STATES: DraftProgress[] = ['queued', 'drafting', 'retrying'];
 const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
 
 const COLUMN_OPTIONS = [
@@ -79,7 +82,8 @@ export function InitialLeadsPage() {
   const [editExtraPhones, setEditExtraPhones] = useState<string[]>([]);
   const [editJobContext, setEditJobContext] = useState('');
   const [editFirstMsg, setEditFirstMsg] = useState('');
-  const [requestingDraft, setRequestingDraft] = useState(false);
+  const [requestingDraftId, setRequestingDraftId] = useState<number | null>(null);
+  const [draftRequestErrorId, setDraftRequestErrorId] = useState<number | null>(null);
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
   const [savingDrawer, setSavingDrawer] = useState(false);
@@ -243,6 +247,7 @@ export function InitialLeadsPage() {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
+          void queryClient.invalidateQueries({ queryKey: ['lead_first_message_progress'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
         },
       )
@@ -264,6 +269,37 @@ export function InitialLeadsPage() {
       return data.first_message as string;
     },
   });
+  const draftProgressQuery = useQuery<DraftProgress>({
+    queryKey: ['lead_first_message_progress', drawerLeadId],
+    enabled: drawerLeadId !== undefined && !drawerLead?.first_message.trim(),
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_lead_first_message_progress', {
+        p_lead_id: drawerLeadId,
+      }).abortSignal(signal);
+      if (error) throw error;
+      return data as DraftProgress;
+    },
+    refetchInterval: (query) =>
+      ACTIVE_DRAFT_STATES.includes(query.state.data ?? 'idle') ? 3000 : false,
+  });
+  const draftProgress = draftProgressQuery.data ?? 'idle';
+  const requestingDraft = requestingDraftId === drawerLeadId;
+  const draftInProgress = requestingDraft || ACTIVE_DRAFT_STATES.includes(draftProgress);
+  const draftStatusText = requestingDraft ? 'Queueing draft…'
+    : draftProgress === 'queued' ? 'Draft queued. Waiting for the AI worker.'
+    : draftProgress === 'drafting' ? 'AI is writing the first message…'
+    : draftProgress === 'retrying' ? 'Draft interrupted. Retrying automatically…'
+    : draftRequestErrorId === drawerLeadId ? 'Could not queue the draft. Try again.'
+    : draftProgress === 'failed' ? 'Draft failed. You can try again.'
+    : draftProgressQuery.isError ? 'Draft status is temporarily unavailable.'
+    : draftProgress === 'ready' ? 'First message is ready.'
+    : '';
+
+  useEffect(() => {
+    if (draftProgress !== 'ready' || drawerLeadId === undefined) return;
+    void queryClient.invalidateQueries({ queryKey: ['lead_first_message', drawerLeadId] });
+    void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
+  }, [draftProgress, drawerLeadId, queryClient]);
 
   useEffect(() => {
     const incoming = firstMessageQuery.data;
@@ -275,16 +311,18 @@ export function InitialLeadsPage() {
 
   const requestFirstMessage = async () => {
     if (!drawerLeadId || requestingDraft) return;
-    setRequestingDraft(true);
+    setDraftRequestErrorId(null);
+    setRequestingDraftId(drawerLeadId);
     try {
       const { data, error } = await supabase.rpc('request_lead_first_message', { p_lead_id: drawerLeadId });
       if (error) throw error;
-      toast(data ? 'Draft queued. It will appear in First Message.' : 'This lead already has a first message.');
+      if (data) queryClient.setQueryData(['lead_first_message_progress', drawerLeadId], 'queued');
+      void queryClient.invalidateQueries({ queryKey: ['lead_first_message_progress', drawerLeadId] });
       void queryClient.invalidateQueries({ queryKey: ['lead_first_message', drawerLeadId] });
     } catch {
-      toast('Could not queue the draft. Try again.', 'error');
+      setDraftRequestErrorId(drawerLeadId);
     } finally {
-      setRequestingDraft(false);
+      setRequestingDraftId((current) => current === drawerLeadId ? null : current);
     }
   };
 
@@ -1401,8 +1439,12 @@ export function InitialLeadsPage() {
                       <span>Copy</span>
                     </button>
                   ) : !drawerLead.first_message.trim() && (
-                    <Button size="sm" disabled={requestingDraft} onClick={() => void requestFirstMessage()}>
-                      {requestingDraft ? 'Queueing…' : 'Draft with AI'}
+                    <Button size="sm" disabled={draftInProgress} onClick={() => void requestFirstMessage()}>
+                      {requestingDraft ? 'Queueing…'
+                        : draftProgress === 'drafting' ? 'Drafting…'
+                        : draftProgress === 'retrying' ? 'Retrying…'
+                        : draftProgress === 'queued' ? 'Queued'
+                        : draftProgress === 'failed' ? 'Retry draft' : 'Draft with AI'}
                     </Button>
                   )}
                 </div>
@@ -1414,6 +1456,12 @@ export function InitialLeadsPage() {
                   onBlur={() => void handleSaveDrawerFields({ silent: true })}
                   placeholder="New leads get an AI draft here. Review before sending."
                 />
+                {draftStatusText && (
+                  <p role="status" className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
+                    {draftInProgress && <LoaderCircle aria-hidden="true" size={13} className="motion-safe:animate-spin" />}
+                    {draftStatusText}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-2">
