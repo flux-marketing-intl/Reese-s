@@ -31,3 +31,34 @@ Deno.test('only two catalog questions marked needed can be selected', () => {
     [],
   );
 });
+
+Deno.test('recognizes a narrow job and uses quote inputs for that job', () => {
+  const charger = quoteQuestions('Electrician', 'Need help installing an EV charger.', 'Already bought the charger.');
+  assert.ok(charger.some(({ id }) => id === 'ev_distance'));
+  assert.ok(!charger.some(({ id }) => id === 'electrical_extent'));
+  const vent = quoteQuestions('General handyman service', 'Need the dryer vent cleaned.', '');
+  assert.ok(vent.some(({ id }) => id === 'vent_outlet'));
+  assert.ok(!vent.some(({ id }) => id === 'repair_item'));
+});
+
+Deno.test('uses the CSV pair when both details are still needed', () => {
+  const dryer = quoteQuestions('Dryer Repair', 'Need help repairing my dryer.', '');
+  assert.deepEqual(
+    selectQuoteQuestions(dryer, [
+      { id: 'repair_item', state: 'needed' }, { id: 'repair_symptom', state: 'needed' },
+    ], 'Dryer Repair'),
+    ['what problem you are seeing with it', 'the make and model'],
+  );
+  assert.deepEqual(
+    selectQuoteQuestions(dryer, [
+      { id: 'repair_item', state: 'answered' }, { id: 'repair_symptom', state: 'needed' },
+    ], 'Dryer Repair'),
+    ['what problem you are seeing with it'],
+  );
+});
+
+Deno.test('uncommon jobs get applicable quote criteria based on the kind of work', () => {
+  const unusual = quoteQuestions('Custom railing fabrication', 'Need to build a railing for a ramp.', '');
+  assert.ok(unusual.some(({ id }) => id === 'job_size'));
+  assert.ok(unusual.some(({ id }) => id === 'job_materials'));
+});
