@@ -31,6 +31,8 @@ import { TechnicianDialog } from '../components/technicians/TechnicianDialog';
 import { SERVICE_CATEGORIES } from '../data/service-options';
 import type { Technician } from '../types/database';
 
+type TechnicianRow = Technician & { import_area?: string };
+
 const PAGE_SIZE = 200;
 const EMPTY_SELECTION = new Set<number | string>();
 
@@ -117,7 +119,7 @@ export function TechniciansPage() {
   const [sorting, setSorting] = useState<SortingState>([{ id: 'created_at', desc: true }]);
 
   const [activeRowId, setActiveRowId] = useState<number | string | null>(null);
-  const [drawerTech, setDrawerTech] = useState<Technician | null>(null);
+  const [drawerTech, setDrawerTech] = useState<TechnicianRow | null>(null);
   const [dialogOpen, setDialogOpen] = useState(() => searchParams.get('action') === 'new');
   const [editingTech, setEditingTech] = useState<Technician | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Technician | null>(null);
@@ -129,6 +131,7 @@ export function TechniciansPage() {
   const selectAllRequest = useRef<AbortController | null>(null);
 
   const searchTerm = debouncedSearch.replace(/[,()]/g, '');
+  const importFilters = { p_search: debouncedSearch, p_area: areaFilter, p_service: serviceFilter };
   const selectionScope = JSON.stringify([showImports, debouncedSearch, areaFilter, serviceFilter]);
   const canSelectImports = showImports && isAdmin;
   const selectedImports = importSelection?.scope === selectionScope ? importSelection.ids : EMPTY_SELECTION;
@@ -197,33 +200,42 @@ export function TechniciansPage() {
   }, [drawerTech]);
 
   const filterOptionsQuery = useQuery<{ areas: string[]; services: string[] }>({
-    queryKey: ['technicians_filter_options'],
+    queryKey: ['technicians_filter_options', showImports, showImports ? areaFilter : ''],
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_technician_filter_options');
+    placeholderData: (previous, query) =>
+      showImports && query?.queryKey[1] === true && previous
+        ? { areas: previous.areas, services: [] }
+        : undefined,
+    queryFn: async ({ signal }) => {
+      const request = showImports
+        ? supabase.rpc('get_technician_import_filter_options', { p_area: areaFilter })
+        : supabase.rpc('get_technician_filter_options');
+      const { data, error } = await request.abortSignal(signal);
       if (error) throw error;
       return (data ?? { areas: [], services: [] }) as { areas: string[]; services: string[] };
     },
   });
 
-  const techsQuery = useQuery<{ rows: Technician[]; total: number }>({
+  const techsQuery = useQuery<{ rows: TechnicianRow[]; total: number }>({
     queryKey: ['technicians_list', showImports, debouncedSearch, areaFilter, serviceFilter, page, sorting],
     placeholderData: (previous, query) =>
       query?.queryKey[1] === showImports ? keepPreviousData(previous) : undefined,
     queryFn: async ({ signal }) => {
-      let query = supabase.from('technicians').select('*', { count: 'exact' });
-      query = showImports ? query.not('business_link', 'is', null) : query.is('business_link', null);
-
-      if (areaFilter) query = query.eq('area', areaFilter);
-      if (serviceFilter) query = query.eq('service', serviceFilter);
-
-      if (debouncedSearch) {
-        query = query.or(
-          `tech_name.ilike.%${searchTerm}%,business_name.ilike.%${searchTerm}%,phone_number.ilike.%${searchTerm}%,area.ilike.%${searchTerm}%,service.ilike.%${searchTerm}%,remarks.ilike.%${searchTerm}%`,
-        );
+      let query = showImports
+        ? supabase.rpc('filter_technician_imports', importFilters, { count: 'exact' })
+        : supabase.from('technicians').select('*', { count: 'exact' }).is('business_link', null);
+      if (!showImports) {
+        if (areaFilter) query = query.eq('area', areaFilter);
+        if (serviceFilter) query = query.eq('service', serviceFilter);
+        if (debouncedSearch) {
+          query = query.or(
+            `tech_name.ilike.%${searchTerm}%,business_name.ilike.%${searchTerm}%,phone_number.ilike.%${searchTerm}%,area.ilike.%${searchTerm}%,service.ilike.%${searchTerm}%,remarks.ilike.%${searchTerm}%`,
+          );
+        }
       }
 
-      const sortCol = sorting[0]?.id || 'created_at';
+      const sortId = sorting[0]?.id || 'created_at';
+      const sortCol = showImports && sortId === 'area' ? 'import_area' : sortId;
       const sortAsc = sorting[0] ? !sorting[0].desc : false;
       query = query.order(sortCol, { ascending: sortAsc }).order('id', { ascending: sortAsc });
 
@@ -233,7 +245,7 @@ export function TechniciansPage() {
 
       const { data, count, error } = await query.abortSignal(signal);
       if (error) throw error;
-      return { rows: (data ?? []) as Technician[], total: count ?? 0 };
+      return { rows: (data ?? []) as TechnicianRow[], total: count ?? 0 };
     },
   });
 
@@ -249,17 +261,17 @@ export function TechniciansPage() {
       return;
     }
     supabase
-      .from('technicians')
+      .from(showImports ? 'technician_imports' : 'technicians')
       .select('*')
       .eq('id', idNum)
       .maybeSingle()
       .then(({ data }) => {
         if (data) {
-          setDrawerTech(data as Technician);
+          setDrawerTech(data as TechnicianRow);
           setActiveRowId(data.id);
         }
       });
-  }, [openIdParam, techsQuery.data?.rows]);
+  }, [openIdParam, showImports, techsQuery.data?.rows]);
 
   useEffect(() => {
     const channel = supabase
@@ -346,7 +358,7 @@ export function TechniciansPage() {
       }
 
       if (data && drawerTech?.id === tech.id) {
-        setDrawerTech(data as Technician);
+        setDrawerTech({ ...data, import_area: drawerTech.import_area });
       }
 
       setSavedIndicatorId(tech.id);
@@ -386,11 +398,9 @@ export function TechniciansPage() {
     selectAllRequest.current = controller;
     setSelectingAll(true);
     try {
-      const { data, error } = await supabase.rpc('get_technician_import_ids', {
-        p_search: searchTerm,
-        p_area: areaFilter,
-        p_service: serviceFilter,
-      }).abortSignal(controller.signal);
+      const { data, error } = await supabase
+        .rpc('get_filtered_technician_import_ids', importFilters)
+        .abortSignal(controller.signal);
       if (controller.signal.aborted) return;
       if (error) throw error;
       setImportSelection({ scope: selectionScope, ids: new Set<number>(data ?? []) });
@@ -427,7 +437,7 @@ export function TechniciansPage() {
     }
   };
 
-  const columns = useMemo<ColumnDef<Technician, unknown>[]>(
+  const columns = useMemo<ColumnDef<TechnicianRow, unknown>[]>(
     () => [
       {
         id: 'tech_name',
@@ -484,7 +494,7 @@ export function TechniciansPage() {
         accessorKey: 'area',
         header: 'Area',
         size: 145,
-        cell: ({ row }) => <TruncatedCell text={row.original.area} />,
+        cell: ({ row }) => <TruncatedCell text={row.original.import_area ?? row.original.area} />,
       },
       {
         id: 'service',
@@ -693,6 +703,7 @@ export function TechniciansPage() {
                     value={areaFilter}
                     onChange={(e) => {
                       setAreaFilter(e.target.value);
+                      if (showImports) setServiceFilter('');
                       setPage(1);
                     }}
                     className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
@@ -717,7 +728,9 @@ export function TechniciansPage() {
                     className="h-8 max-md:h-10 w-full rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-2.5 text-[12.5px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none"
                   >
                     <option value="">All services</option>
-                    {SERVICE_CATEGORIES.map((cat) => (
+                    {showImports ? (filterOptionsQuery.data?.services ?? []).map((service) => (
+                      <option key={service} value={service}>{service}</option>
+                    )) : SERVICE_CATEGORIES.map((cat) => (
                       <optgroup key={cat.category} label={cat.category}>
                         {cat.services.map((s) => (
                           <option key={`${cat.category}-${s}`} value={s}>
@@ -726,7 +739,7 @@ export function TechniciansPage() {
                         ))}
                       </optgroup>
                     ))}
-                    {(filterOptionsQuery.data?.services ?? []).some(
+                    {!showImports && (filterOptionsQuery.data?.services ?? []).some(
                       (s) =>
                         !SERVICE_CATEGORIES.some((cat) =>
                           cat.services.some((cs) => cs === s),
@@ -923,7 +936,7 @@ export function TechniciansPage() {
                   {tech.phone_number && (
                     <span className="font-mono-tabular shrink-0">· {tech.phone_number}</span>
                   )}
-                  {tech.area && <span className="truncate">· {tech.area}</span>}
+                  {(tech.import_area ?? tech.area) && <span className="truncate">· {tech.import_area ?? tech.area}</span>}
                 </div>
                 {tech.phone_number && (
                   <div className="shrink-0 -mr-1" onClick={(e) => e.stopPropagation()}>
@@ -1029,7 +1042,7 @@ export function TechniciansPage() {
               </div>
               <div>
                 <dt className="text-[11px] text-[var(--muted)]">Area</dt>
-                <dd>{drawerTech.area || '—'}</dd>
+                <dd>{(drawerTech.import_area ?? drawerTech.area) || '—'}</dd>
               </div>
               <div>
                 <dt className="text-[11px] text-[var(--muted)]">Phone Number</dt>
@@ -1123,7 +1136,9 @@ export function TechniciansPage() {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSaved={(saved) => {
-          if (drawerTech?.id === saved.id) setDrawerTech(saved);
+          if (drawerTech?.id === saved.id) {
+            setDrawerTech({ ...saved, import_area: saved.area === drawerTech.area ? drawerTech.import_area : undefined });
+          }
           void queryClient.invalidateQueries({ queryKey: ['technicians_list'] });
           void queryClient.invalidateQueries({ queryKey: ['technicians_filter_options'] });
         }}
