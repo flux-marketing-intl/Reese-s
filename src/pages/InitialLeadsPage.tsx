@@ -5,6 +5,7 @@ import type { ColumnDef, SortingState } from '@tanstack/react-table';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
 import {
+  CalendarDays,
   ChevronDown,
   Copy,
   ExternalLink,
@@ -42,6 +43,29 @@ import {
 const PAGE_SIZE = 200;
 
 type StatusFilter = 'All' | LeadStatus;
+type LeadDateFilter = 'all' | 'today' | 'yesterday' | { start: string; end: string };
+const DATE_PRESETS = [
+  { value: 'all', label: 'All dates' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+] as const;
+
+function leadDateBounds(filter: LeadDateFilter) {
+  if (filter === 'all') return null;
+  if (typeof filter === 'object') {
+    const start = new Date(`${filter.start}T00:00:00`);
+    const end = new Date(`${filter.end}T00:00:00`);
+    end.setDate(end.getDate() + 1);
+    return { start: start.toISOString(), end: end.toISOString() };
+  }
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  if (filter === 'yesterday') start.setDate(start.getDate() - 1);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start: start.toISOString(), end: end.toISOString() };
+}
+
 type DraftProgress = 'idle' | 'queued' | 'drafting' | 'retrying' | 'failed' | 'ready';
 const ACTIVE_DRAFT_STATES: DraftProgress[] = ['queued', 'drafting', 'retrying'];
 const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
@@ -68,6 +92,10 @@ export function InitialLeadsPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
+  const [dateFilter, setDateFilter] = useState<LeadDateFilter>('all');
+  const [dateFilterOpen, setDateFilterOpen] = useState(false);
+  const [rangeStart, setRangeStart] = useState('');
+  const [rangeEnd, setRangeEnd] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -161,10 +189,20 @@ export function InitialLeadsPage() {
     },
   });
 
-  const needsExactCount = Boolean(debouncedSearch);
+  const dateBounds = leadDateBounds(dateFilter);
+  const dateLabel = typeof dateFilter === 'object'
+    ? `${dateFilter.start} – ${dateFilter.end}`
+    : DATE_PRESETS.find(({ value }) => value === dateFilter)?.label;
+  const hasFilters = statusFilter !== 'All' || dateFilter !== 'all' || Boolean(searchInput.trim());
+  const needsExactCount = Boolean(debouncedSearch || dateBounds);
+  const applyDateFilter = (filter: LeadDateFilter) => {
+    setDateFilter(filter);
+    setPage(1);
+    setDateFilterOpen(false);
+  };
 
   const leadsQuery = useQuery<{ rows: InitialLead[]; total: number | null }>({
-    queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting],
+    queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting, dateBounds],
     placeholderData: keepPreviousData,
     queryFn: async () => {
       let query = supabase
@@ -173,6 +211,10 @@ export function InitialLeadsPage() {
 
       if (statusFilter !== 'All') {
         query = query.eq('lead_status', statusFilter);
+      }
+
+      if (dateBounds) {
+        query = query.gte('created_at', dateBounds.start).lt('created_at', dateBounds.end);
       }
 
       if (debouncedSearch) {
@@ -1061,6 +1103,57 @@ export function InitialLeadsPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Popover.Root open={dateFilterOpen} onOpenChange={(open) => {
+            if (open) {
+              setRangeStart(typeof dateFilter === 'object' ? dateFilter.start : '');
+              setRangeEnd(typeof dateFilter === 'object' ? dateFilter.end : '');
+            }
+            setDateFilterOpen(open);
+          }}>
+            <Popover.Trigger asChild>
+              <Button type="button" size="sm" aria-label={`Lead creation date filter, ${dateLabel}`}>
+                <CalendarDays size={14} className="text-[var(--muted)]" />
+                <span>{dateLabel}</span>
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                align="start"
+                sideOffset={6}
+                className="z-50 w-[min(300px,calc(100vw-24px))] space-y-3 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] p-3"
+                style={{ boxShadow: 'var(--shadow-float)' }}
+              >
+                <div className="flex flex-wrap gap-1.5">
+                  {DATE_PRESETS.map(({ value, label }) => (
+                    <Button key={value} type="button" size="sm" aria-pressed={dateFilter === value}
+                      variant={dateFilter === value ? 'primary' : 'secondary'}
+                      onClick={() => applyDateFilter(value)}>
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <form className="space-y-2" onSubmit={(event) => {
+                  event.preventDefault();
+                  if (rangeStart && rangeEnd && rangeStart <= rangeEnd) {
+                    applyDateFilter({ start: rangeStart, end: rangeEnd });
+                  }
+                }}>
+                  <p className="text-[12.5px] font-semibold">Custom date range</p>
+                  <label className="block text-[12px] text-[var(--muted)]">
+                    Start date
+                    <Input type="date" required value={rangeStart} max={rangeEnd || undefined}
+                      onChange={(event) => setRangeStart(event.target.value)} />
+                  </label>
+                  <label className="block text-[12px] text-[var(--muted)]">
+                    End date
+                    <Input type="date" required value={rangeEnd} min={rangeStart || undefined}
+                      onChange={(event) => setRangeEnd(event.target.value)} />
+                  </label>
+                  <Button type="submit" size="sm" variant="primary">Apply range</Button>
+                </form>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
           <ColumnVisibilityMenu
             columns={COLUMN_OPTIONS}
             visibility={columnVisibility}
@@ -1106,14 +1199,15 @@ export function InitialLeadsPage() {
         loading={leadsQuery.isLoading}
         error={leadsQuery.isError ? (leadsQuery.error as Error).message : null}
         onRetry={() => void leadsQuery.refetch()}
-        emptyMessage="No initial leads match the current status and search."
+        emptyMessage="No initial leads match the current filters."
         emptyActionLabel={
-          statusFilter !== 'All' || searchInput.trim() ? 'Reset search & filters' : undefined
+          hasFilters ? 'Reset search & filters' : undefined
         }
         onEmptyAction={
-          statusFilter !== 'All' || searchInput.trim()
+          hasFilters
             ? () => {
                 setStatusFilter('All');
+                setDateFilter('all');
                 setSearchInput('');
                 setDebouncedSearch('');
                 setPage(1);
