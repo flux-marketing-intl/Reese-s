@@ -66,7 +66,7 @@ export function renderDraft(job: DraftJob, draft: unknown, menu: ReturnType<type
   if (!phrase || phrase.length > 160 || /[!?]|\b(?:https|www)\b/i.test(phrase)) {
     throw new Error('Invalid job phrase');
   }
-  const questions = selectQuoteQuestions(menu, candidate.assessments);
+  const questions = selectQuoteQuestions(menu, candidate.assessments, job.service);
   const greeting = `Hi ${firstName(job.customer_name) ?? 'there'}! This is ${firstName(job.sender_name) ?? 'the Reese’s team'}.`;
   const request = job.post_text.trim() ? "I saw your post that you're looking for" : "I understand you're looking for";
   const close = questions.length

@@ -1,5 +1,9 @@
+import { detailedQuestions, fallbackQuestions, type QuoteIntent } from './quote-job-details.ts';
+import { QUOTE_PREFERENCES } from './quote-preferences.generated.ts';
+
 interface QuoteQuestion {
   id: string;
+  intent?: QuoteIntent;
   detail: string;
   ask: string;
   known?: RegExp;
@@ -192,26 +196,51 @@ const SCOPE: QuoteQuestion = {
 };
 
 const REPAIR_QUESTIONS: QuoteQuestion[] = [
-  { id: 'repair_symptom', detail: 'Specific symptom needed to estimate the repair, absent from both the post and notes', ask: 'what problem you are seeing with it' },
-  { id: 'repair_item', detail: 'Make and model for an appliance or system repair when it influences troubleshooting or part costs', ask: 'the make and model' },
+  { id: 'repair_symptom', intent: 'problem', detail: 'Specific symptom needed to estimate the repair, absent from both the post and notes', ask: 'what problem you are seeing with it' },
+  { id: 'repair_item', intent: 'model', detail: 'Make and model for an appliance or system repair when it influences troubleshooting or part costs', ask: 'the make and model', known: /\bmodel(?: number)?\s*[:#-]?\s*[a-z]*\d[a-z\d-]{2,}\b/i },
 ];
+
+function questionIntent({ id, intent }: QuoteQuestion): string {
+  if (intent) return intent;
+  if (/(?:_supply|_opener|_mount)$/.test(id)) return 'materials';
+  if (/(?:_size|_length|_extent|_capacity|_width|_run)$/.test(id)) return 'size';
+  if (/(?:_photo|_condition)$/.test(id)) return 'photo';
+  if (/(?:_access|_height)$/.test(id)) return 'access';
+  if (/(?:_symptom|_stains)$/.test(id)) return 'problem';
+  if (/(?:_removal|_disposal)$/.test(id)) return 'removal';
+  if (/_count$/.test(id)) return 'quantity';
+  if (/_location$/.test(id)) return 'location';
+  if (/(?:_type|_material|_scope|_wall|_sides|_frequency|_existing)$/.test(id)) return 'specification';
+  return id;
+}
+
+const normalizeService = (value: string) =>
+  value.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function preferencesFor(service: string) {
+  const key = normalizeService(service);
+  if (Object.hasOwn(QUOTE_PREFERENCES, key)) return QUOTE_PREFERENCES[key];
+}
 
 export function quoteQuestions(service: string, post: string, notes: string): QuoteQuestion[] {
   const facts = `${post}\n${notes}`;
-  // Match the recorded service first. Broad tags such as handyman fall back to the job text.
-  const job = SPECIALTY_JOBS.find(({ match }) => match.test(service))
-    ?? SPECIALTY_JOBS.find(({ match }) => match.test(facts))
-    ?? JOB_TYPES.find(({ match }) => match.test(service))
-    ?? JOB_TYPES.find(({ match }) => match.test(facts));
+  // A specific customer's request beats a broad service label.
+  const job = SPECIALTY_JOBS.find(({ match }) => match.test(facts))
+    ?? SPECIALTY_JOBS.find(({ match }) => match.test(service))
+    ?? JOB_TYPES.find(({ match }) => match.test(facts))
+    ?? JOB_TYPES.find(({ match }) => match.test(service));
   const isEquipmentRepair = /\b(?:appliance|dryer|washer|dishwasher|refrigerator|oven|hvac|furnace|garage door|air conditioner)\b/i
     .test(`${service}\n${facts}`) && /\b(?:repair|broken|fault|fix|stopped|not working)\b/i.test(`${service}\n${facts}`);
-  const candidates = job?.questions ?? (isEquipmentRepair ? REPAIR_QUESTIONS : []);
+  const candidates = detailedQuestions(service, facts)
+    ?? (isEquipmentRepair && !job?.questions.some(({ id }) => id === 'garage_symptom')
+      ? REPAIR_QUESTIONS : job?.questions ?? fallbackQuestions(service, facts));
   return [SCOPE, ...candidates.filter(({ known }) => !known?.test(facts))];
 }
 
 export function selectQuoteQuestions(
   menu: QuoteQuestion[],
   assessments: unknown,
+  service = '',
 ): string[] {
   if (!Array.isArray(assessments)) throw new Error('Invalid quote assessment');
   const decisions = new Map<string, string>();
@@ -220,8 +249,24 @@ export function selectQuoteQuestions(
     decisions.set(item.id, decisions.has(item.id) ? 'uncertain' : item.state);
   }
   const scope = menu.find(({ id }) => id === 'scope');
-  const specific = menu.filter(({ id }) => id !== 'scope' && decisions.get(id) === 'needed')
-    .slice(0, 2)
-    .map(({ ask }) => ask);
-  return specific.length ? specific : scope && decisions.get(scope.id) === 'needed' ? [scope.ask] : [];
+  const byIntent = new Map<string, QuoteQuestion>();
+  for (const question of menu) {
+    if (question.id === 'scope' || decisions.get(question.id) !== 'needed') continue;
+    const intent = questionIntent(question);
+    if (!byIntent.has(intent)) byIntent.set(intent, question);
+  }
+  const preferences = preferencesFor(service);
+  for (const [first, second] of preferences?.pairs ?? []) {
+    const lead = byIntent.get(first);
+    const followUp = byIntent.get(second);
+    if (lead && followUp) return [lead.ask, followUp.ask];
+  }
+  const ranked = new Map<string, QuoteQuestion>();
+  for (const intent of preferences?.rank ?? []) {
+    const question = byIntent.get(intent);
+    if (question) ranked.set(intent, question);
+  }
+  for (const [intent, question] of byIntent) ranked.set(intent, question);
+  if (ranked.size) return [...ranked.values()].slice(0, 2).map(({ ask }) => ask);
+  return scope && decisions.get(scope.id) === 'needed' ? [scope.ask] : [];
 }
