@@ -2,9 +2,15 @@ import bridgeScript from '../../tools/ixbrowser-bridge/bridge.mjs?raw';
 import startBat from '../../tools/ixbrowser-bridge/start.bat?raw';
 import installBat from '../../tools/ixbrowser-bridge/install.bat?raw';
 import readmeTxt from '../../tools/ixbrowser-bridge/README.txt?raw';
+import disableOcclusionReg from '../../tools/ixbrowser-bridge/disable-ixbrowser-occlusion.reg?raw';
 
 const BRIDGE_URL = 'http://127.0.0.1:27843';
 const DIRECT_IX_API = 'http://127.0.0.1:53200/api/v2';
+const IXBROWSER_OPEN_ARGS = [
+  '--disable-backgrounding-occluded-windows',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+];
 
 export const IXBROWSER_UNREACHABLE =
   'Could not reach ixBrowser Bridge (port 27843) or ixBrowser Local API (port 53200). Make sure ixBrowser Desktop is open with Local API enabled and run the local Bridge.';
@@ -73,7 +79,8 @@ export async function launchIxBrowserProfile(profileId: string): Promise<void> {
     {
       profile_id: coerceId(profileId),
       cookies_backup: false,
-      load_profile_info_page: false,
+      load_profile_info_page: true,
+      args: IXBROWSER_OPEN_ARGS,
     },
     'ixBrowser refused to launch',
   );
@@ -229,6 +236,7 @@ export async function downloadIxBrowserBridgeZip(): Promise<void> {
   folder.file('bridge.mjs', bridgeScript);
   folder.file('start.bat', startBat);
   folder.file('install.bat', installBat);
+  folder.file('disable-ixbrowser-occlusion.reg', disableOcclusionReg);
   folder.file('README.txt', readmeTxt);
 
   const blob = await zip.generateAsync({ type: 'blob' });

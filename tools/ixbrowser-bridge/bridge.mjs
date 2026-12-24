@@ -7,6 +7,11 @@ const execFileAsync = promisify(execFile);
 const BRIDGE_HOST = '127.0.0.1';
 const BRIDGE_PORT = Number(process.env.IXBROWSER_BRIDGE_PORT || 27843);
 const IX_API_BASE = (process.env.IXBROWSER_API_URL || 'http://127.0.0.1:53200/api/v2').replace(/\/+$/, '');
+const PROFILE_OPEN_ARGS = [
+  '--disable-backgrounding-occluded-windows',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+];
 
 function corsHeaders() {
   return {
@@ -205,7 +210,8 @@ const server = http.createServer(async (req, res) => {
       const data = await callIxApi('/profile-open', {
         profile_id: profileId,
         cookies_backup: false,
-        load_profile_info_page: false,
+        load_profile_info_page: true,
+        args: PROFILE_OPEN_ARGS,
       });
       sendJson(res, 200, { ok: true, data });
       return;

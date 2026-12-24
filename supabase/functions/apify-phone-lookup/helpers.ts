@@ -97,6 +97,67 @@ export function normalizeActorSlug(actorId?: string | null): string {
   return trimmed.replace('/', '~');
 }
 
+export interface ParseApifyOptions {
+  expectedName?: string;
+  expectedLocation?: string;
+}
+
+const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'phd', 'md']);
+
+export function isSyntheticUsPhone(phoneOrDigits: string): boolean {
+  const digits = phoneOrDigits.replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  return /^\d{3}55501\d{2}$/.test(ten);
+}
+
+function normalizeNameTokens(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !NAME_SUFFIXES.has(t));
+}
+
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+function nameTokenMatches(expected: string, candToken: string, isLastToken: boolean): boolean {
+  if (expected === candToken) return true;
+  if (expected.length >= 6 && candToken.length >= 6 && levenshtein(expected, candToken) <= 1) {
+    return true;
+  }
+  if (isLastToken) {
+    if (expected.length >= 2 && expected.length <= 3 && candToken.startsWith(expected)) return true;
+    if (expected.length >= 3 && (candToken.endsWith(expected) || expected.endsWith(candToken))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractStateCodeFromText(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const normalized = normalizeUsPlaceString(raw);
+  if (!normalized) return null;
+  const m = normalized.match(/\b([A-Z]{2})(?:\s+\d{5})?$/);
+  return m ? m[1] : null;
+}
+
 export function formatUsPhone(raw: unknown): { number: string; e164: string } | null {
   if (typeof raw !== 'string') return null;
   const digits = raw.replace(/\D/g, '');
@@ -255,13 +316,23 @@ function comparePhones(a: RawPostWirelessPhone, b: RawPostWirelessPhone): number
   return a.number.localeCompare(b.number);
 }
 
-export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[] {
+export function parseApifyPersonResults(
+  items: unknown,
+  opts?: ParseApifyOptions,
+): RawPostPhoneCandidate[] {
   if (!Array.isArray(items) || items.length === 0) return [];
 
   let sawFreePlanNote = false;
+  let sawSyntheticPhone = false;
+  let sawWrongSearchInput = false;
   let datasetErrorNote = '';
   let totalPhonesAcrossItems = 0;
-  const candidates: RawPostPhoneCandidate[] = [];
+  const rejectedMismatchNames: string[] = [];
+
+  const expectedTokens = normalizeNameTokens(opts?.expectedName);
+  const expectedState = extractStateCodeFromText(opts?.expectedLocation);
+
+  const candidatesWithRank: Array<{ candidate: RawPostPhoneCandidate; matchScore: number }> = [];
 
   for (const rawItem of items) {
     if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
@@ -278,6 +349,17 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
       '';
     if (rawErrNote && !datasetErrorNote) {
       datasetErrorNote = rawErrNote;
+    }
+
+    if (expectedTokens.length > 0 && typeof item.searchInput === 'string' && item.searchInput.trim()) {
+      const inputTokens = normalizeNameTokens(item.searchInput);
+      const overlapsQuery = expectedTokens.some((qt, idx) =>
+        inputTokens.some((it) => nameTokenMatches(qt, it, idx === expectedTokens.length - 1)),
+      );
+      if (!overlapsQuery) {
+        sawWrongSearchInput = true;
+        continue;
+      }
     }
 
     const phoneMap = new Map<string, RawPostWirelessPhone>();
@@ -299,10 +381,14 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
           ? det.phoneType.trim()
           : 'Wireless';
 
-      if (!isWirelessPhoneType(typeStr)) continue;
-
       const formatted = formatUsPhone(det.number ?? det.e164);
       if (!formatted) continue;
+      if (isSyntheticUsPhone(formatted.e164)) {
+        sawSyntheticPhone = true;
+        continue;
+      }
+
+      if (!isWirelessPhoneType(typeStr)) continue;
 
       totalPhonesAcrossItems++;
       const lastReportedRaw =
@@ -327,6 +413,10 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
       for (const rawPhone of rawPhonesArray) {
         const formatted = formatUsPhone(rawPhone);
         if (!formatted) continue;
+        if (isSyntheticUsPhone(formatted.e164)) {
+          sawSyntheticPhone = true;
+          continue;
+        }
         totalPhonesAcrossItems++;
         const entry: RawPostWirelessPhone = {
           number: formatted.number,
@@ -341,6 +431,45 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
         };
         const prev = phoneMap.get(formatted.e164);
         phoneMap.set(formatted.e164, prev ? pickBetterPhone(prev, entry) : entry);
+      }
+    }
+
+    const fullName =
+      (typeof item.fullName === 'string' && item.fullName.trim()) ||
+      (typeof item.name === 'string' && item.name.trim()) ||
+      'Unknown';
+
+    const aliasStrings = Array.isArray(item.aliases)
+      ? item.aliases.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : [];
+    const candTokens = Array.from(
+      new Set([
+        ...normalizeNameTokens(fullName),
+        ...aliasStrings.flatMap((a) => normalizeNameTokens(a)),
+      ]),
+    );
+
+    let matchScore = 0;
+    if (expectedTokens.length > 0 && fullName !== 'Unknown') {
+      const firstExp = expectedTokens[0];
+      const lastExp = expectedTokens.length >= 2 ? expectedTokens[expectedTokens.length - 1] : null;
+      const firstMatched = candTokens.some((ct) => nameTokenMatches(firstExp, ct, false));
+      const lastMatched = lastExp
+        ? candTokens.some((ct) => nameTokenMatches(lastExp, ct, true))
+        : false;
+
+      if (lastExp) {
+        if (!firstMatched && !lastMatched) {
+          rejectedMismatchNames.push(fullName);
+          continue;
+        }
+        matchScore += firstMatched && lastMatched ? 40 : lastMatched ? 25 : 10;
+      } else {
+        if (!firstMatched) {
+          rejectedMismatchNames.push(fullName);
+          continue;
+        }
+        matchScore += 25;
       }
     }
 
@@ -367,28 +496,41 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
       (typeof item.location === 'string' && item.location.trim()) ||
       '';
 
-    const fullName =
-      (typeof item.fullName === 'string' && item.fullName.trim()) ||
-      (typeof item.name === 'string' && item.name.trim()) ||
-      'Unknown';
+    if (expectedState) {
+      const candState = extractStateCodeFromText(livesInRaw);
+      if (candState === expectedState) {
+        matchScore += 20;
+      } else if (Array.isArray(item.previousAddresses)) {
+        const hadPastState = item.previousAddresses.some((addr) => {
+          if (!addr || typeof addr !== 'object' || Array.isArray(addr)) return false;
+          const rec = addr as Record<string, unknown>;
+          const st = typeof rec.state === 'string' ? rec.state : typeof rec.addressRegion === 'string' ? rec.addressRegion : '';
+          return st.trim().toUpperCase() === expectedState;
+        });
+        if (hadPastState) matchScore += 8;
+      }
+    }
 
     const profileUrlRaw =
       (typeof item.profileUrl === 'string' && item.profileUrl.trim()) ||
       (typeof item.url === 'string' && item.url.trim()) ||
       null;
 
-    candidates.push({
-      personId: typeof item.personId === 'string' ? item.personId.trim() : '',
-      fullName,
-      age: typeof item.age === 'number' && Number.isFinite(item.age) ? item.age : null,
-      livesIn: livesInRaw,
-      profileUrl: profileUrlRaw,
-      matchConfidence:
-        typeof item.matchConfidence === 'number' && Number.isFinite(item.matchConfidence)
-          ? item.matchConfidence
-          : null,
-      mostLikely: item.mostLikely === true,
-      phones,
+    candidatesWithRank.push({
+      matchScore,
+      candidate: {
+        personId: typeof item.personId === 'string' ? item.personId.trim() : '',
+        fullName,
+        age: typeof item.age === 'number' && Number.isFinite(item.age) ? item.age : null,
+        livesIn: livesInRaw,
+        profileUrl: profileUrlRaw,
+        matchConfidence:
+          typeof item.matchConfidence === 'number' && Number.isFinite(item.matchConfidence)
+            ? item.matchConfidence
+            : null,
+        mostLikely: item.mostLikely === true,
+        phones,
+      },
     });
   }
 
@@ -405,12 +547,29 @@ export function parseApifyPersonResults(items: unknown): RawPostPhoneCandidate[]
     throw new Error(`Apify actor error: ${datasetErrorNote.slice(0, 220)}`);
   }
 
-  return candidates.sort((a, b) => {
-    if (a.mostLikely !== b.mostLikely) return a.mostLikely ? -1 : 1;
-    const confDiff = (b.matchConfidence ?? -1) - (a.matchConfidence ?? -1);
-    if (confDiff !== 0) return confDiff;
-    const bestA = a.phones[0] ? parseLastReportedRank(a.phones[0].lastReported) : 0;
-    const bestB = b.phones[0] ? parseLastReportedRank(b.phones[0].lastReported) : 0;
-    return bestB - bestA;
-  });
+  if (candidatesWithRank.length === 0) {
+    if (sawSyntheticPhone) {
+      throw new Error(
+        'Apify returned placeholder 555-01xx demo results instead of real records; please retry.',
+      );
+    }
+    if (sawWrongSearchInput || rejectedMismatchNames.length > 0) {
+      const sample = rejectedMismatchNames.slice(0, 2).join(', ') || 'wrong person';
+      throw new Error(
+        `Apify returned unrelated profile(s) (${sample}) instead of ${opts?.expectedName ?? 'this lead'}; please retry.`,
+      );
+    }
+  }
+
+  return candidatesWithRank
+    .sort((a, b) => {
+      if (a.candidate.mostLikely !== b.candidate.mostLikely) return a.candidate.mostLikely ? -1 : 1;
+      if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+      const confDiff = (b.candidate.matchConfidence ?? -1) - (a.candidate.matchConfidence ?? -1);
+      if (confDiff !== 0) return confDiff;
+      const bestA = a.candidate.phones[0] ? parseLastReportedRank(a.candidate.phones[0].lastReported) : 0;
+      const bestB = b.candidate.phones[0] ? parseLastReportedRank(b.candidate.phones[0].lastReported) : 0;
+      return bestB - bestA;
+    })
+    .map((entry) => entry.candidate);
 }

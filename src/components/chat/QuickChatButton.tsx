@@ -39,14 +39,21 @@ export function QuickChatButton({
   const unread = isChatUnread(summary.data);
   const incoming = summary.data?.last_direction === 'incoming';
   const needsFirstMessage = showFirstMessageStatus && summary.isSuccess && !summary.data?.last_outgoing_at;
+  const protocol = summary.data?.protocol;
+  const protocolText = protocol === 'rcs' ? 'RCS' : protocol === 'sms' ? 'SMS' : '';
   const status = unread ? 'Unread message' : incoming ? 'Last message from contact' : needsFirstMessage ? 'First message not sent' : '';
   const age = showTime ? shortAge(summary.data?.last_message_at) : '';
+  const labelParts = [
+    protocolText ? `Open ${protocolText} chat with ${name}` : `Open chat with ${name}`,
+    status ? status.toLowerCase() : '',
+  ].filter(Boolean);
+  const tooltipParts = [protocolText, status || 'Quick Chat'].filter(Boolean);
 
   return (
     <button
       type="button"
-      aria-label={status ? `Open chat with ${name} (${status.toLowerCase()})` : `Open chat with ${name}`}
-      title={status || 'Quick Chat'}
+      aria-label={labelParts.join(' · ')}
+      title={tooltipParts.join(' · ')}
       onClick={(e) => {
         e.stopPropagation();
         openChat({ phone: e164, name });
@@ -55,16 +62,29 @@ export function QuickChatButton({
         needsFirstMessage ? 'text-[var(--accent)]' : 'text-[var(--muted)] hover:text-[var(--text)]'
       } ${className}`}
     >
-      <MessageSquare size={14} strokeWidth={needsFirstMessage || unread ? 2 : 1.75} />
-      {age && <span className="font-mono-tabular text-[11px]">{age}</span>}
-      {(unread || incoming) && (
+      <span className="relative inline-flex items-center">
+        <MessageSquare size={14} strokeWidth={needsFirstMessage || unread ? 2 : 1.75} />
+        {(unread || incoming) && (
+          <span
+            aria-hidden="true"
+            className={`absolute -right-1 -top-1 h-2 w-2 rounded-full ring-2 ring-[var(--surface)] ${
+              unread ? 'bg-[var(--status-brick)]' : 'bg-[var(--status-ochre)]'
+            }`}
+          />
+        )}
+      </span>
+      {protocolText && (
         <span
-          aria-hidden="true"
-          className={`absolute right-0.5 top-0.5 md:-right-0.5 md:-top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--surface)] ${
-            unread ? 'bg-[var(--status-brick)]' : 'bg-[var(--status-ochre)]'
+          className={`font-mono-tabular rounded px-1 py-0.5 text-[9.5px] font-semibold uppercase leading-none tracking-wide ${
+            protocol === 'rcs'
+              ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+              : 'border border-[var(--hairline)] bg-[var(--surface-subtle)] text-[var(--text-secondary)]'
           }`}
-        />
+        >
+          {protocolText}
+        </span>
       )}
+      {age && <span className="font-mono-tabular text-[11px]">{age}</span>}
     </button>
   );
 }

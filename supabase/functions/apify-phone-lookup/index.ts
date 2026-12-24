@@ -58,11 +58,13 @@ function parseApifyErrorText(errText: string, fallbackStatus: number): string {
   return msg;
 }
 
-async function runSingleApifyLookup(
+async function runSingleApifyLookupAttempt(
   postId: number,
   actorSlug: string,
   apifyToken: string,
   query: string,
+  expectedName: string,
+  expectedLocation: string,
 ): Promise<RawPostPhoneCandidate[]> {
   const startedMs = Date.now();
   const runEndpoint = `https://api.apify.com/v2/acts/${actorSlug}/runs?waitForFinish=90`;
@@ -159,7 +161,10 @@ async function runSingleApifyLookup(
       ? Object.keys(datasetItems[0] as Record<string, unknown>).slice(0, 12).join(',')
       : '';
 
-  const candidates = parseApifyPersonResults(datasetItems);
+  const candidates = parseApifyPersonResults(datasetItems, {
+    expectedName,
+    expectedLocation,
+  });
   const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
 
   let logTail = '';
@@ -201,6 +206,40 @@ async function runSingleApifyLookup(
   }
 
   return candidates;
+}
+
+async function runSingleApifyLookup(
+  postId: number,
+  actorSlug: string,
+  apifyToken: string,
+  query: string,
+  expectedName: string,
+  expectedLocation: string,
+): Promise<RawPostPhoneCandidate[]> {
+  try {
+    return await runSingleApifyLookupAttempt(
+      postId,
+      actorSlug,
+      apifyToken,
+      query,
+      expectedName,
+      expectedLocation,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (/placeholder 555-01xx|unrelated profile\(s\)/i.test(msg)) {
+      console.warn(`[apify-phone-lookup] postId=${postId} retrying after bad actor payload: ${msg}`);
+      return await runSingleApifyLookupAttempt(
+        postId,
+        actorSlug,
+        apifyToken,
+        query,
+        expectedName,
+        expectedLocation,
+      );
+    }
+    throw err;
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -306,7 +345,7 @@ Deno.serve(async (req: Request) => {
 
   let skippedNotQualified = 0;
   let skippedNoLocation = 0;
-  const queue: Array<{ row: RawPostLookupRow; query: string }> = [];
+  const queue: Array<{ row: RawPostLookupRow; query: string; cleanName: string; location: string }> = [];
 
   for (const id of postIds) {
     const row = rowMap.get(id);
@@ -319,7 +358,7 @@ Deno.serve(async (req: Request) => {
       skippedNoLocation++;
       continue;
     }
-    queue.push({ row, query: built.query });
+    queue.push({ row, query: built.query, cleanName: built.cleanName, location: built.location });
   }
 
   if (queue.length === 0) {
@@ -353,12 +392,19 @@ Deno.serve(async (req: Request) => {
     const batch = queue.slice(i, i + CONCURRENCY);
 
     await Promise.all(
-      batch.map(async ({ row, query }) => {
+      batch.map(async ({ row, query, cleanName, location }) => {
         if (fatalError) return;
         const nowIso = new Date().toISOString();
 
         try {
-          const candidates = await runSingleApifyLookup(row.id, actorSlug, apifyToken, query);
+          const candidates = await runSingleApifyLookup(
+            row.id,
+            actorSlug,
+            apifyToken,
+            query,
+            cleanName,
+            location,
+          );
           const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
 
           if (wirelessCount > 0) {

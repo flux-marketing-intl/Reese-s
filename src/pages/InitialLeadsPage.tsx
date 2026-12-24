@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
-  LoaderCircle,
   Pencil,
   Plus,
   Rows3,
@@ -66,8 +65,6 @@ function leadDateBounds(filter: LeadDateFilter) {
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
-type DraftProgress = 'idle' | 'queued' | 'drafting' | 'retrying' | 'failed' | 'ready';
-const ACTIVE_DRAFT_STATES: DraftProgress[] = ['queued', 'drafting', 'retrying'];
 const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
 
 const COLUMN_OPTIONS = [
@@ -110,9 +107,6 @@ export function InitialLeadsPage() {
   const [editExtraPhones, setEditExtraPhones] = useState<string[]>([]);
   const [editJobContext, setEditJobContext] = useState('');
   const [editFirstMsg, setEditFirstMsg] = useState('');
-  const [requestingDraftId, setRequestingDraftId] = useState<number | null>(null);
-  const [draftRequestErrorId, setDraftRequestErrorId] = useState<number | null>(null);
-  const [redraftTarget, setRedraftTarget] = useState<{ id: number; message: string } | null>(null);
   const [editArea, setEditArea] = useState('');
   const [editService, setEditService] = useState('');
   const [savingDrawer, setSavingDrawer] = useState(false);
@@ -290,7 +284,6 @@ export function InitialLeadsPage() {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
-          void queryClient.invalidateQueries({ queryKey: ['lead_first_message_progress'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
         },
       )
@@ -312,37 +305,6 @@ export function InitialLeadsPage() {
       return data.first_message as string;
     },
   });
-  const draftProgressQuery = useQuery<DraftProgress>({
-    queryKey: ['lead_first_message_progress', drawerLeadId],
-    enabled: drawerLeadId !== undefined,
-    queryFn: async ({ signal }) => {
-      const { data, error } = await supabase.rpc('get_lead_first_message_progress', {
-        p_lead_id: drawerLeadId,
-      }).abortSignal(signal);
-      if (error) throw error;
-      return data as DraftProgress;
-    },
-    refetchInterval: (query) =>
-      ACTIVE_DRAFT_STATES.includes(query.state.data ?? 'idle') ? 3000 : false,
-  });
-  const draftProgress = draftProgressQuery.data ?? 'idle';
-  const requestingDraft = requestingDraftId === drawerLeadId;
-  const draftInProgress = requestingDraft || ACTIVE_DRAFT_STATES.includes(draftProgress);
-  const draftStatusText = requestingDraft ? 'Queueing draft…'
-    : draftProgress === 'queued' ? 'Draft queued. Waiting for the AI worker.'
-    : draftProgress === 'drafting' ? 'AI is writing the first message…'
-    : draftProgress === 'retrying' ? 'Draft interrupted. Retrying automatically…'
-    : draftRequestErrorId === drawerLeadId ? 'Could not queue the draft. Try again.'
-    : draftProgress === 'failed' ? 'Draft failed. You can try again.'
-    : draftProgressQuery.isError ? 'Draft status is temporarily unavailable.'
-    : draftProgress === 'ready' ? 'First message is ready.'
-    : '';
-
-  useEffect(() => {
-    if (draftProgress !== 'ready' || drawerLeadId === undefined) return;
-    void queryClient.invalidateQueries({ queryKey: ['lead_first_message', drawerLeadId] });
-    void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
-  }, [draftProgress, drawerLeadId, queryClient]);
 
   useEffect(() => {
     const incoming = firstMessageQuery.data;
@@ -351,29 +313,6 @@ export function InitialLeadsPage() {
     setEditFirstMsg((current) => current === previous ? incoming : current);
     setDrawerLead((current) => current?.id === drawerLead.id ? { ...current, first_message: incoming } : current);
   }, [drawerLeadId, firstMessageQuery.data]);
-
-  const requestFirstMessage = async (target?: { id: number; message: string }) => {
-    const leadId = target?.id ?? drawerLeadId;
-    if (!leadId || requestingDraft) return;
-    setRedraftTarget(null);
-    setDraftRequestErrorId(null);
-    setRequestingDraftId(leadId);
-    try {
-      const { data, error } = await supabase.rpc('request_lead_first_message', {
-        p_lead_id: leadId,
-        p_replace_message: target?.message ?? null,
-      });
-      if (error) throw error;
-      if (data) queryClient.setQueryData(['lead_first_message_progress', leadId], 'queued');
-      else if (target) toast('The first message changed. Review it before redrafting.', 'error');
-      void queryClient.invalidateQueries({ queryKey: ['lead_first_message_progress', leadId] });
-      void queryClient.invalidateQueries({ queryKey: ['lead_first_message', leadId] });
-    } catch {
-      setDraftRequestErrorId(leadId);
-    } finally {
-      setRequestingDraftId((current) => current === leadId ? null : current);
-    }
-  };
 
   const latestRowsRef = useRef<InitialLead[]>([]);
 
@@ -761,7 +700,7 @@ export function InitialLeadsPage() {
         id: 'phone_number',
         accessorKey: 'phone_number',
         header: 'Phone Number',
-        size: 165,
+        size: 235,
         cell: ({ row }) => {
           const extras = row.original.extra_phones ?? [];
           return (
@@ -1530,32 +1469,15 @@ export function InitialLeadsPage() {
               <div>
                 <div className="mb-1 flex items-center justify-between">
                   <label htmlFor="lead-first-message" className="text-[11px] text-[var(--muted)]">First Message</label>
-                  {editFirstMsg.trim() ? (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={draftInProgress || savingDrawer || editFirstMsg.trim() !== drawerLead.first_message.trim()}
-                        onClick={() => setRedraftTarget({ id: drawerLead.id, message: drawerLead.first_message })}
-                      >
-                        {draftProgress === 'failed' ? 'Retry draft' : 'Redraft with AI'}
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={() => void copyText(editFirstMsg, 'First message')}
-                        className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
-                      >
-                        <Copy size={12} strokeWidth={1.5} />
-                        <span>Copy</span>
-                      </button>
-                    </div>
-                  ) : !drawerLead.first_message.trim() && (
-                    <Button size="sm" disabled={draftInProgress} onClick={() => void requestFirstMessage()}>
-                      {requestingDraft ? 'Queueing…'
-                        : draftProgress === 'drafting' ? 'Drafting…'
-                        : draftProgress === 'retrying' ? 'Retrying…'
-                        : draftProgress === 'queued' ? 'Queued'
-                        : draftProgress === 'failed' ? 'Retry draft' : 'Draft with AI'}
-                    </Button>
+                  {editFirstMsg.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void copyText(editFirstMsg, 'First message')}
+                      className="inline-flex items-center gap-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      <Copy size={12} strokeWidth={1.5} />
+                      <span>Copy</span>
+                    </button>
                   )}
                 </div>
                 <Textarea
@@ -1564,14 +1486,8 @@ export function InitialLeadsPage() {
                   value={editFirstMsg}
                   onChange={(e) => setEditFirstMsg(e.target.value)}
                   onBlur={() => void handleSaveDrawerFields({ silent: true })}
-                  placeholder="New leads get an AI draft here. Review before sending."
+                  placeholder="Type the first message for this lead..."
                 />
-                {draftStatusText && (
-                  <p role="status" className="mt-1.5 flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
-                    {draftInProgress && <LoaderCircle aria-hidden="true" size={13} className="motion-safe:animate-spin" />}
-                    {draftStatusText}
-                  </p>
-                )}
               </div>
 
               <div className="flex items-center justify-between gap-2">
@@ -1646,15 +1562,6 @@ export function InitialLeadsPage() {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
         }}
-      />
-      <ConfirmDialog
-        open={redraftTarget !== null}
-        onOpenChange={(open) => { if (!open) setRedraftTarget(null); }}
-        title="Redraft first message?"
-        description="When the new draft is ready, it will replace the saved First Message. Review the new wording before sending."
-        confirmLabel="Redraft"
-        variant="primary"
-        onConfirm={() => { if (redraftTarget) void requestFirstMessage(redraftTarget); }}
       />
 
       <ConfirmDialog

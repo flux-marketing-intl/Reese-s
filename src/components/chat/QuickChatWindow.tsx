@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowDown,
+  Check,
+  CheckCheck,
   ChevronUp,
+  Clock,
   Copy,
   Loader2,
   Minus,
@@ -19,7 +23,12 @@ import {
   useSendChatMessage,
 } from '../../hooks/useChat';
 import { useToast } from '../../contexts/ToastContext';
-import { bridgeIsOnline, isChatUnread } from '../../lib/chatStatus';
+import {
+  bridgeIsOnline,
+  getOutgoingMessageDeliveryState,
+  isChatUnread,
+  type OutgoingDeliveryTone,
+} from '../../lib/chatStatus';
 import { formatUsPhoneDisplay } from '../../lib/chatPhone';
 import type { ChatMessage, ChatOutboxItem, ChatProtocol } from '../../types/database';
 
@@ -71,6 +80,31 @@ function ProtocolLabel({ protocol }: { protocol: ChatProtocol }) {
   );
 }
 
+const DELIVERY_TONE_CLASSES: Record<OutgoingDeliveryTone, string> = {
+  read: 'text-[var(--accent)]',
+  delivered: 'text-[var(--status-olive)]',
+  sent: 'text-[var(--status-olive)]',
+  pending: 'text-[var(--muted)]',
+  warning: 'text-[var(--status-ochre)]',
+  failed: 'text-[var(--status-brick)]',
+};
+
+function DeliveryIcon({ tone }: { tone: OutgoingDeliveryTone }) {
+  switch (tone) {
+    case 'read':
+    case 'delivered':
+      return <CheckCheck size={11} strokeWidth={2.25} className="shrink-0" />;
+    case 'sent':
+      return <Check size={11} strokeWidth={2.25} className="shrink-0" />;
+    case 'warning':
+      return <AlertTriangle size={11} strokeWidth={2} className="shrink-0" />;
+    case 'failed':
+      return <AlertCircle size={11} strokeWidth={2} className="shrink-0" />;
+    default:
+      return <Clock size={10.5} strokeWidth={2} className="shrink-0" />;
+  }
+}
+
 function OutboxBubble({
   item,
   onCancel,
@@ -90,17 +124,22 @@ function OutboxBubble({
     <div className="flex flex-col items-end gap-1">
       <div
         className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm px-3 py-2 text-[13px] leading-snug ${
-          failed || unclear
-            ? 'border border-[var(--status-brick)]/60 bg-[var(--surface)] text-[var(--text)]'
-            : 'bg-[var(--accent)]/85 text-[var(--accent-text)]'
+          failed
+            ? 'border border-[var(--status-brick)]/60 bg-[var(--status-brick)]/10 text-[var(--text)]'
+            : unclear
+              ? 'border border-[var(--status-ochre)]/60 bg-[var(--surface)] text-[var(--text)]'
+              : 'bg-[var(--accent)]/85 text-[var(--accent-text)]'
         }`}
       >
         {item.body}
       </div>
-      <div className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
+      <div className="flex items-center gap-2 text-[11px] text-[var(--muted)] px-1">
         {item.status === 'queued' && (
           <>
-            <span>Queued</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock size={10.5} strokeWidth={2} />
+              <span>Queued · not sent yet</span>
+            </span>
             <button
               type="button"
               disabled={cancelling}
@@ -113,14 +152,20 @@ function OutboxBubble({
         )}
         {item.status === 'sending' && (
           <span className="inline-flex items-center gap-1">
-            <Loader2 size={10} className="animate-spin" /> Sending…
+            <Loader2 size={10.5} className="animate-spin" /> Sending…
           </span>
         )}
-        {item.status === 'accepted' && <span>Sent to phone</span>}
+        {item.status === 'accepted' && (
+          <span className="inline-flex items-center gap-1">
+            <Clock size={10.5} strokeWidth={2} />
+            <span>Sent to phone · confirming…</span>
+          </span>
+        )}
         {failed && (
           <>
-            <span className="text-[var(--status-brick)]">
-              Not sent{item.detail ? `: ${item.detail}` : ''}
+            <span className="inline-flex items-center gap-1 font-medium text-[var(--status-brick)]">
+              <AlertCircle size={11} strokeWidth={2} />
+              <span>Not sent{item.detail ? `: ${item.detail}` : ''}</span>
             </span>
             <button
               type="button"
@@ -134,7 +179,7 @@ function OutboxBubble({
           </>
         )}
         {unclear && (
-          <span className="inline-flex items-center gap-1 text-[var(--status-ochre)]">
+          <span className="inline-flex items-center gap-1 font-medium text-[var(--status-ochre)]">
             <AlertTriangle size={11} />
             Unclear if it was sent. Check your phone before sending again.
           </span>
@@ -147,15 +192,18 @@ function OutboxBubble({
 function MessageBubble({ message }: { message: ChatMessage }) {
   const outgoing = message.direction === 'outgoing';
   const attachments = message.attachments ?? [];
+  const delivery = outgoing ? getOutgoingMessageDeliveryState(message.status) : null;
+  const bubbleClass = outgoing
+    ? delivery?.tone === 'failed'
+      ? 'rounded-2xl rounded-br-sm border border-[var(--status-brick)]/60 bg-[var(--status-brick)]/10 text-[var(--text)]'
+      : delivery?.tone === 'warning'
+        ? 'rounded-2xl rounded-br-sm border border-[var(--status-ochre)]/60 bg-[var(--accent)]/85 text-[var(--accent-text)]'
+        : 'rounded-2xl rounded-br-sm bg-[var(--accent)] text-[var(--accent-text)]'
+    : 'rounded-2xl rounded-bl-sm bg-[var(--surface-subtle)] text-[var(--text)] border border-[var(--hairline)]';
+
   return (
     <div className={`flex flex-col gap-1 ${outgoing ? 'items-end' : 'items-start'}`}>
-      <div
-        className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[13px] leading-snug ${
-          outgoing
-            ? 'rounded-2xl rounded-br-sm bg-[var(--accent)] text-[var(--accent-text)]'
-            : 'rounded-2xl rounded-bl-sm bg-[var(--surface-subtle)] text-[var(--text)] border border-[var(--hairline)]'
-        }`}
-      >
+      <div className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[13px] leading-snug ${bubbleClass}`}>
         {message.body}
         {attachments.length > 0 && (
           <div className={`flex flex-col gap-0.5 ${message.body ? 'mt-1.5' : ''}`}>
@@ -168,9 +216,27 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           </div>
         )}
       </div>
-      <div className="font-mono-tabular text-[10.5px] text-[var(--muted)] px-1">
-        {timeLabel(message.sent_at)}
-        {outgoing && message.origin === 'phone' ? ' · from phone' : ''}
+      <div
+        className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[10.5px] ${
+          outgoing ? 'justify-end' : 'justify-start'
+        }`}
+      >
+        <span className="font-mono-tabular text-[var(--muted)]">
+          {timeLabel(message.sent_at)}
+          {outgoing && message.origin === 'phone' ? ' · from phone' : ''}
+        </span>
+        {delivery && (
+          <span
+            title={delivery.detail}
+            className={`inline-flex items-center gap-1 font-medium ${DELIVERY_TONE_CLASSES[delivery.tone]}`}
+          >
+            <span aria-hidden="true" className="text-[var(--muted)]">
+              ·
+            </span>
+            <DeliveryIcon tone={delivery.tone} />
+            <span>{delivery.label}</span>
+          </span>
+        )}
       </div>
     </div>
   );

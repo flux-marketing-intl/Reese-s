@@ -496,7 +496,7 @@ export function TechniciansPage() {
         id: 'phone_number',
         accessorKey: 'phone_number',
         header: 'Phone Number',
-        size: 165,
+        size: 220,
         cell: ({ row }) => (
           <div
             className="flex items-center justify-between gap-1 min-w-0"

@@ -16,3 +16,10 @@ Setup:
 2. Double-click install.bat (runs silently now + adds a Windows Startup item).
    Or double-click start.bat to run it in a terminal window for testing.
 3. Keep ixBrowser Desktop running, then click Sync ixBrowser or Launch in Reese's -> Browser Profiles.
+
+Running profiles behind a maximized window:
+- Launching from Reese's / Bridge automatically passes flags so covered windows keep running.
+- Optional: if you also open profiles manually inside the ixBrowser app and cover them
+  with a maximized Chrome window, double-click disable-ixbrowser-occlusion.reg once
+  (accept the Admin prompt). It only configures Chromium policies for ixBrowser and does
+  not affect your personal Google Chrome.

@@ -70,8 +70,8 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
       mostLikely: true,
       phoneDetails: [
         {
-          number: '(512) 555-0101',
-          e164: '+15125550101',
+          number: '(512) 234-0101',
+          e164: '+15122340101',
           type: 'Landline',
           carrier: 'AT&T',
           lastReported: 'Nov 2026',
@@ -79,8 +79,8 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
           isInactive: false,
         },
         {
-          number: '(512) 555-0102',
-          e164: '+15125550102',
+          number: '(512) 234-0102',
+          e164: '+15122340102',
           type: 'Wireless',
           carrier: 'T-Mobile',
           lastReported: 'Feb 2022',
@@ -88,8 +88,8 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
           isInactive: false,
         },
         {
-          number: '(512) 555-0103',
-          e164: '+15125550103',
+          number: '(512) 234-0103',
+          e164: '+15122340103',
           type: 'Wireless',
           carrier: 'AT&T',
           lastReported: 'Sep 2026',
@@ -97,8 +97,8 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
           isInactive: false,
         },
         {
-          number: '(512) 555-0104',
-          e164: '+15125550104',
+          number: '(512) 234-0104',
+          e164: '+15122340104',
           type: 'Wireless',
           carrier: 'Verizon',
           lastReported: 'Dec 2026',
@@ -111,9 +111,9 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
 
   assertEqual(parsed.length, 1, '1 candidate person returned');
   assertEqual(parsed[0].phones.length, 3, 'landline filtered out, 3 wireless phones kept');
-  assertEqual(parsed[0].phones[0].number, '(512) 555-0103', 'active primary wireless sorted first');
+  assertEqual(parsed[0].phones[0].number, '(512) 234-0103', 'active primary wireless sorted first');
   assertEqual(parsed[0].phones[0].lastReported, 'Sep 2026', 'lastReported preserved');
-  assertEqual(parsed[0].phones[2].number, '(512) 555-0104', 'inactive phone sorted last');
+  assertEqual(parsed[0].phones[2].number, '(512) 234-0104', 'inactive phone sorted last');
 
   let planErrThrown = false;
   try {
@@ -149,16 +149,16 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
       state: 'ID',
       phones: [
         {
-          number: '(208) 555-0199',
-          e164: '+12085550199',
+          number: '(208) 234-0199',
+          e164: '+12082340199',
           type: 'Landline',
           primary: false,
           lastReported: 'Sep 2023',
           carrier: 'Frontier',
         },
         {
-          number: '(208) 555-0144',
-          e164: '+12085550144',
+          number: '(208) 234-0144',
+          e164: '+12082340144',
           type: 'Wireless',
           primary: true,
           lastReported: 'Oct 2026',
@@ -177,5 +177,65 @@ Deno.test('parseApifyPersonResults filters wireless phones, sorts by active/prim
   );
   assertEqual(scrapeUnblockerParsed[0].phones.length, 1, 'filters out landline in scrapeunblocker output');
   assertEqual(scrapeUnblockerParsed[0].phones[0].isPrimary, true, 'maps primary flag from scrapeunblocker');
-  assertEqual(scrapeUnblockerParsed[0].phones[0].number, '(208) 555-0144', 'formats scrapeunblocker wireless phone');
+  assertEqual(scrapeUnblockerParsed[0].phones[0].number, '(208) 234-0144', 'formats scrapeunblocker wireless phone');
+});
+
+Deno.test('parseApifyPersonResults rejects 555-01xx demo records and unrelated person mismatches, and ranks state matches first', () => {
+  let syntheticErr = '';
+  try {
+    parseApifyPersonResults(
+      [
+        {
+          fullName: 'Daniel Thackeray',
+          livesIn: 'Gainesville, FL',
+          phones: [{ number: '(352) 555-0125', type: 'Wireless', primary: true }],
+        },
+      ],
+      { expectedName: 'Christy Frankum', expectedLocation: 'Frankfort, KY' },
+    );
+  } catch (err) {
+    syntheticErr = err instanceof Error ? err.message : '';
+  }
+  assert(
+    /placeholder 555-01xx/i.test(syntheticErr),
+    `expected 555-01xx error, got: ${syntheticErr}`,
+  );
+
+  let mismatchErr = '';
+  try {
+    parseApifyPersonResults(
+      [
+        {
+          fullName: 'Wayne Brannigan',
+          livesIn: 'Eugene, OR',
+          phones: [{ number: '(541) 234-8899', type: 'Wireless', primary: true }],
+        },
+      ],
+      { expectedName: 'Claire Marie', expectedLocation: 'Louisville, KY' },
+    );
+  } catch (err) {
+    mismatchErr = err instanceof Error ? err.message : '';
+  }
+  assert(
+    /unrelated profile\(s\)/i.test(mismatchErr),
+    `expected mismatch error, got: ${mismatchErr}`,
+  );
+
+  const ranked = parseApifyPersonResults(
+    [
+      {
+        fullName: 'Kalisha Collins',
+        livesIn: 'Jacksonville, FL',
+        phones: [{ number: '(267) 312-3671', type: 'Wireless' }],
+      },
+      {
+        fullName: 'Kalisha Smith',
+        livesIn: 'Chesapeake, VA',
+        phones: [{ number: '(757) 319-2895', type: 'Wireless' }],
+      },
+    ],
+    { expectedName: 'Kalisha Smith', expectedLocation: 'Chesapeake, VA' },
+  );
+  assertEqual(ranked.length, 2, 'keeps matching candidates');
+  assertEqual(ranked[0].fullName, 'Kalisha Smith', 'ranks full-name + state match first');
 });
