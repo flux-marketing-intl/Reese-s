@@ -22,7 +22,7 @@ Deno.test('only two catalog questions marked needed can be selected', () => {
     selectQuoteQuestions(paint, [
       needed('outside_catalog'), needed('paint_prep'), needed('paint_extent'), needed('paint_surfaces'),
     ]),
-    ['Which surfaces would you like painted?', 'About how large is the area that needs painting?'],
+    ['which surfaces you would like painted', 'roughly how large the area is'],
   );
   assert.deepEqual(
     selectQuoteQuestions(paint, [
