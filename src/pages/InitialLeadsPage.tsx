@@ -282,7 +282,9 @@ export function InitialLeadsPage() {
     refetchInterval: (query) =>
       ACTIVE_DRAFT_STATES.includes(query.state.data ?? 'idle') ? 3000 : false,
   });
-  const draftProgress = draftProgressQuery.data ?? 'idle';
+  const queueProgress = draftProgressQuery.data ?? 'idle';
+  const draftProgress = drawerLead?.first_message.trim() && ACTIVE_DRAFT_STATES.includes(queueProgress)
+    ? 'ready' : queueProgress;
   const requestingDraft = requestingDraftId === drawerLeadId;
   const draftInProgress = requestingDraft || ACTIVE_DRAFT_STATES.includes(draftProgress);
   const draftStatusText = requestingDraft ? 'Queueing draft…'
