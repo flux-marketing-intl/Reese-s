@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
   if (authError || !valid) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   if (!apiKey) return Response.json({ error: 'Draft provider unavailable' }, { status: 503 });
 
-  const { data, error } = await db.rpc('claim_first_message_jobs');
+  const { data, error } = await db.rpc('claim_first_message_jobs_v2');
   if (error) return Response.json({ error: 'Could not claim draft jobs' }, { status: 500 });
   const jobs = (data ?? []) as DraftJob[];
   const outcomes = await Promise.all(jobs.map(async (job) => {
