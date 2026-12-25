@@ -57,13 +57,13 @@ async function readJsonBody(req, maxBytes = 64 * 1024) {
   }
 }
 
-async function fetchAllProfiles() {
+async function fetchAllProfiles(signal) {
   const limit = 100;
   const profiles = [];
   let total = 0;
 
   for (let page = 1; page <= 20; page++) {
-    const resData = await callIxApi('/profile-list', { page, limit });
+    const resData = await callIxApi('/profile-list', { page, limit }, signal);
     const batch = Array.isArray(resData?.data) ? resData.data : [];
     if (typeof resData?.total === 'number') {
       total = resData.total;
@@ -77,7 +77,43 @@ async function fetchAllProfiles() {
   return { total: total || profiles.length, profiles };
 }
 
-async function getOpenedProfileIdSet() {
+let openedProfilesInFlight;
+
+function openedProfilesError(stage, message, cause) {
+  const error = new Error(message, { cause });
+  error.statusCode = 503;
+  error.stage = stage;
+  return error;
+}
+
+function getOpenedProfileIdSet() {
+  if (!openedProfilesInFlight) {
+    openedProfilesInFlight = checkOpenedProfilesWithRetry().finally(() => {
+      openedProfilesInFlight = undefined;
+    });
+  }
+  return openedProfilesInFlight;
+}
+
+async function checkOpenedProfilesWithRetry() {
+  for (const attempt of [1, 2]) {
+    try {
+      return await readOpenedProfileIdSet();
+    } catch (error) {
+      const cause = error.cause;
+      console.warn('[ixBrowser opened]', JSON.stringify({
+        at: new Date().toISOString(),
+        attempt,
+        stage: error.stage ?? 'unexpected',
+        cause: cause?.cause?.code ?? cause?.code ?? cause?.name ?? error.name,
+      }));
+      if (attempt === 2 || error.statusCode !== 503) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+}
+
+async function readOpenedProfileIdSet() {
   const idSet = new Set();
   let hadApiSuccess = false;
   let lastErr = null;
@@ -108,9 +144,7 @@ async function getOpenedProfileIdSet() {
   }
 
   if (!hadApiSuccess) {
-    const error = new Error('Could not verify open ixBrowser profiles. Check that the Local API is enabled.', { cause: lastErr });
-    error.statusCode = 503;
-    throw error;
+    throw openedProfilesError('local-api', 'Could not verify open ixBrowser profiles. Check that the Local API is enabled.', lastErr);
   }
 
   const procScan = await listOpenWindowsByCachePath();
@@ -132,14 +166,10 @@ async function getOpenedProfileIdSet() {
         if (pid) idSet.add(pid);
       }
     } catch (err) {
-      const error = new Error('Could not match open ixBrowser processes to profiles.', { cause: err });
-      error.statusCode = 503;
-      throw error;
+      throw openedProfilesError('profile-mapping', 'Could not match open ixBrowser processes to profiles.', err);
     }
   } else if (!procScan.ok) {
-    const error = new Error('Could not scan Windows for open ixBrowser processes.');
-    error.statusCode = 503;
-    throw error;
+    throw openedProfilesError('windows-process-scan', 'Could not scan Windows for open ixBrowser processes.', procScan.error);
   }
 
   return idSet;
@@ -218,7 +248,7 @@ async function getProfileCacheMaps(force = false) {
   }
   const byCachePath = new Map();
   const byProfileId = new Map();
-  const { profiles } = await fetchAllProfiles();
+  const { profiles } = await fetchAllProfiles(AbortSignal.timeout(5000));
 
   for (const item of profiles) {
     const pid = String(item?.profile_id ?? '').trim();
@@ -239,7 +269,7 @@ async function listOpenWindowsByCachePath() {
 
   try {
     const psScript =
-      "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+      "Get-CimInstance Win32_Process -ErrorAction Stop -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
@@ -259,8 +289,8 @@ async function listOpenWindowsByCachePath() {
       }
     }
     return { ok: true, byCachePath };
-  } catch {
-    return { ok: false, byCachePath };
+  } catch (error) {
+    return { ok: false, byCachePath, error };
   }
 }
 
