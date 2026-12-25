@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BATCH_MAX_CONCURRENT,
-  LAUNCH_GRACE_MS,
+  CLOSE_CONFIRM_POLLS,
+  STARTUP_TIMEOUT_MS,
   computeAvailableLaunchSlots,
   createIdleBatchState,
   dequeueNextBatchItem,
@@ -57,7 +58,7 @@ test('counts already-open selected profiles toward the 5 concurrent slots withou
   assert.equal(computeAvailableLaunchSlots(nextState), 3);
 });
 
-test('respects launch grace period, frees slot on close, and completes batch cleanly', () => {
+test('never opens more than 5 while unconfirmed slots exist and requires 2 close polls', () => {
   const selected = makeProfiles(6);
   let state = startOrAppendBatch(
     createIdleBatchState(),
@@ -68,32 +69,36 @@ test('respects launch grace period, frees slot on close, and completes batch cle
   ).nextState;
 
   // Launch first 5
-  const launched = [];
   for (let i = 0; i < 5; i++) {
     const deq = dequeueNextBatchItem(state);
     assert.ok(deq.item);
-    launched.push(deq.item);
     state = markBatchLaunchSuccess(deq.nextState, deq.item, 2000 + i * 100);
   }
   assert.equal(state.activeSlots.length, 5);
   assert.equal(state.queue.length, 1);
   assert.equal(computeAvailableLaunchSlots(state), 0);
 
-  // At t=5000 (within 18s grace), even if /opened hasn't reflected profile 105 yet, do not drop it
+  // Even 30s later, if /opened hasn't confirmed slot 105 open yet, do NOT overflow to profile 106
   const openedPartial = new Set(['101', '102', '103', '104']);
-  let rec = reconcileBatchWithOpenedIds(state, openedPartial, 5000, LAUNCH_GRACE_MS);
+  let rec = reconcileBatchWithOpenedIds(state, openedPartial, 32_000, STARTUP_TIMEOUT_MS, CLOSE_CONFIRM_POLLS);
   state = rec.nextState;
   assert.equal(state.activeSlots.length, 5);
   assert.equal(computeAvailableLaunchSlots(state), 0);
 
-  // At t=7000 all 5 are observed open
+  // All 5 are observed open -> sawOpened becomes true
   const openedAllFive = new Set(['101', '102', '103', '104', '105']);
-  state = reconcileBatchWithOpenedIds(state, openedAllFive, 7000, LAUNCH_GRACE_MS).nextState;
+  state = reconcileBatchWithOpenedIds(state, openedAllFive, 35_000).nextState;
   assert.equal(state.activeSlots.every((s) => s.sawOpened), true);
 
-  // At t=60000 extension closes profile 101 -> slot frees immediately, #6 (106) can launch!
+  // First close poll for 101 -> waits for second confirmation poll before releasing slot
   const afterCloseOne = new Set(['102', '103', '104', '105']);
-  rec = reconcileBatchWithOpenedIds(state, afterCloseOne, 60000, LAUNCH_GRACE_MS);
+  rec = reconcileBatchWithOpenedIds(state, afterCloseOne, 60_000);
+  state = rec.nextState;
+  assert.equal(state.activeSlots.length, 5);
+  assert.equal(computeAvailableLaunchSlots(state), 0);
+
+  // Second consecutive closed poll for 101 -> slot releases cleanly and #6 launches
+  rec = reconcileBatchWithOpenedIds(state, afterCloseOne, 62_500);
   state = rec.nextState;
   assert.deepEqual(rec.newlyCompletedIds, ['101']);
   assert.equal(state.activeSlots.length, 4);
@@ -101,13 +106,30 @@ test('respects launch grace period, frees slot on close, and completes batch cle
 
   const sixth = dequeueNextBatchItem(state);
   assert.equal(sixth.item?.ix_profile_id, '106');
-  state = markBatchLaunchSuccess(sixth.nextState, sixth.item, 61000);
-  state = reconcileBatchWithOpenedIds(state, new Set(['102', '103', '104', '105', '106']), 63000).nextState;
+  state = markBatchLaunchSuccess(sixth.nextState, sixth.item, 63_000);
+  state = reconcileBatchWithOpenedIds(state, new Set(['102', '103', '104', '105', '106']), 65_000).nextState;
 
-  // All remaining close -> status transitions to completed
-  state = reconcileBatchWithOpenedIds(state, new Set(), 120000).nextState;
+  // Two polls after all windows close -> batch completes
+  state = reconcileBatchWithOpenedIds(state, new Set(), 120_000).nextState;
+  assert.equal(state.status, 'running');
+  state = reconcileBatchWithOpenedIds(state, new Set(), 122_500).nextState;
   assert.equal(state.status, 'completed');
   assert.equal(state.completedIds.length, 6);
+});
+
+test('times out unconfirmed startup slot to failedProfiles instead of counting it completed', () => {
+  const selected = makeProfiles(2);
+  let state = startOrAppendBatch(createIdleBatchState(), selected, new Set(), 5, 1000).nextState;
+  const first = dequeueNextBatchItem(state);
+  state = markBatchLaunchSuccess(first.nextState, first.item, 2000);
+
+  // After 90s without ever appearing open, marks timed out into failedProfiles (not completedIds)
+  const rec = reconcileBatchWithOpenedIds(state, new Set(), 2000 + STARTUP_TIMEOUT_MS);
+  state = rec.nextState;
+  assert.equal(rec.timedOutProfiles.length, 1);
+  assert.equal(state.failedProfiles.length, 1);
+  assert.equal(state.completedIds.length, 0);
+  assert.equal(state.status, 'running');
 });
 
 test('failed launches free the launching slot so remaining queued profiles continue', () => {

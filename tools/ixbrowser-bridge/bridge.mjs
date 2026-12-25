@@ -79,28 +79,64 @@ async function fetchAllProfiles() {
 
 async function getOpenedProfileIdSet() {
   const idSet = new Set();
-  try {
-    const opened = await callIxApi('/profile-opened-list', {});
+  let hadAnySuccess = false;
+  let lastErr = null;
+
+  const collectFromList = (opened) => {
     const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
     for (const item of list) {
       const pid = String(item?.profile_id ?? '').trim();
       if (pid) idSet.add(pid);
     }
-  } catch {
-    // Continue with process check below
+  };
+
+  try {
+    const opened = await callIxApi('/profile-opened-list', {});
+    collectFromList(opened);
+    hadAnySuccess = true;
+  } catch (err) {
+    lastErr = err;
   }
 
   try {
-    const [openWindows, maps] = await Promise.all([
-      listOpenWindowsByCachePath(),
-      getProfileCacheMaps(),
-    ]);
-    for (const cp of openWindows.keys()) {
-      const pid = maps.byCachePath.get(cp);
-      if (pid) idSet.add(pid);
+    const nativeOpened = await callIxApi('/native-client-profile-opened-list', {});
+    collectFromList(nativeOpened);
+    hadAnySuccess = true;
+  } catch (err) {
+    if (!lastErr) lastErr = err;
+  }
+
+  const procScan = await listOpenWindowsByCachePath();
+  if (procScan.ok && procScan.byCachePath.size > 0) {
+    try {
+      let maps = await getProfileCacheMaps();
+      let hasMissing = false;
+      for (const cp of procScan.byCachePath.keys()) {
+        if (!maps.byCachePath.has(cp)) {
+          hasMissing = true;
+          break;
+        }
+      }
+      if (hasMissing) {
+        maps = await getProfileCacheMaps(true);
+      }
+      for (const cp of procScan.byCachePath.keys()) {
+        const pid = maps.byCachePath.get(cp);
+        if (pid) idSet.add(pid);
+      }
+      hadAnySuccess = true;
+    } catch (err) {
+      if (!lastErr) lastErr = err;
     }
-  } catch {
-    // Ignore process inspection failure
+  } else if (procScan.ok) {
+    // Only trust an empty process scan as valid when at least ixBrowser API also responded or cache map is loaded
+    if (hadAnySuccess || cachedProfileMaps.byProfileId.size > 0) {
+      hadAnySuccess = true;
+    }
+  }
+
+  if (!hadAnySuccess && lastErr) {
+    throw lastErr;
   }
 
   return idSet;
@@ -121,8 +157,8 @@ async function closeProfileById(profileId) {
     const cachePath = byProfileId.get(String(profileId));
     if (cachePath) {
       await new Promise((r) => setTimeout(r, 250));
-      const openMap = await listOpenWindowsByCachePath();
-      const pids = openMap.get(cachePath) || [];
+      const procScan = await listOpenWindowsByCachePath();
+      const pids = procScan.byCachePath.get(cachePath) || [];
       if (pids.length > 0) {
         closedByProcess = await closeWindowPids(pids);
       }
@@ -161,28 +197,26 @@ let cachedProfileMaps = {
   byProfileId: new Map(),
 };
 
+function extractCachePathFromCommandLine(cmdLine) {
+  const match = String(cmdLine || '').match(/ixBrowser[/\\]+Browser\s*Data[/\\]+([a-z0-9_-]{8,64})/i);
+  return match ? match[1].toLowerCase() : '';
+}
+
 async function getProfileCacheMaps(force = false) {
   if (!force && Date.now() - cachedProfileMaps.fetchedAt < CACHE_MAP_TTL_MS && cachedProfileMaps.byProfileId.size > 0) {
     return cachedProfileMaps;
   }
   const byCachePath = new Map();
   const byProfileId = new Map();
-  const limit = 100;
-  let total = 0;
+  const { profiles } = await fetchAllProfiles();
 
-  for (let page = 1; page <= 20; page++) {
-    const resData = await callIxApi('/profile-list', { page, limit });
-    const batch = Array.isArray(resData?.data) ? resData.data : [];
-    if (typeof resData?.total === 'number') total = resData.total;
-    for (const item of batch) {
-      const pid = String(item?.profile_id ?? '').trim();
-      const cp = String(item?.cache_path ?? '').trim().toLowerCase();
-      if (pid && cp) {
-        byCachePath.set(cp, pid);
-        byProfileId.set(pid, cp);
-      }
+  for (const item of profiles) {
+    const pid = String(item?.profile_id ?? '').trim();
+    const cp = String(item?.cache_path ?? '').trim().toLowerCase();
+    if (pid && cp) {
+      byCachePath.set(cp, pid);
+      byProfileId.set(pid, cp);
     }
-    if (batch.length < limit || (total > 0 && byProfileId.size >= total)) break;
   }
 
   cachedProfileMaps = { fetchedAt: Date.now(), byCachePath, byProfileId };
@@ -191,34 +225,33 @@ async function getProfileCacheMaps(force = false) {
 
 async function listOpenWindowsByCachePath() {
   const byCachePath = new Map();
-  if (process.platform !== 'win32') return byCachePath;
+  if (process.platform !== 'win32') return { ok: true, byCachePath };
 
   try {
     const psScript =
-      "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -match 'ixBrowser[/\\\\]Browser Data[/\\\\]([a-f0-9]{32})' -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+      "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { windowsHide: true, timeout: 4000 },
+      { windowsHide: true, timeout: 8000 },
     );
     const trimmed = String(stdout || '').trim();
-    if (!trimmed) return byCachePath;
+    if (!trimmed) return { ok: true, byCachePath };
     const parsed = JSON.parse(trimmed);
     const rows = Array.isArray(parsed) ? parsed : [parsed];
     for (const row of rows) {
       const pid = Number(row?.ProcessId);
-      const match = String(row?.CommandLine || '').match(/ixBrowser[/\\]Browser Data[/\\]([a-f0-9]{32})/i);
-      if (Number.isFinite(pid) && pid > 0 && match) {
-        const cp = match[1].toLowerCase();
+      const cp = extractCachePathFromCommandLine(row?.CommandLine);
+      if (Number.isFinite(pid) && pid > 0 && cp) {
         const existing = byCachePath.get(cp) || [];
         existing.push(pid);
         byCachePath.set(cp, existing);
       }
     }
+    return { ok: true, byCachePath };
   } catch {
-    // Ignore fallback inspection error
+    return { ok: false, byCachePath };
   }
-  return byCachePath;
 }
 
 async function closeWindowPids(pids) {

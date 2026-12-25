@@ -181,10 +181,13 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
 
     if (batchRef.current.status === 'running' || batchRef.current.activeSlots.length > 0) {
       const prevStatus = batchRef.current.status;
-      const { nextState } = reconcileBatchWithOpenedIds(batchRef.current, res.ids, now);
+      const { nextState, timedOutProfiles } = reconcileBatchWithOpenedIds(batchRef.current, res.ids, now);
       if (nextState !== batchRef.current) {
         batchRef.current = nextState;
         setBatchState(nextState);
+        for (const timedOut of timedOutProfiles) {
+          toast(`${timedOut.profileName}: ${timedOut.error}`, 'error');
+        }
         notifyBatchFinishedIfChanged(prevStatus, nextState);
       }
       if (

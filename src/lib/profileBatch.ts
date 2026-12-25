@@ -1,7 +1,8 @@
 import type { BrowserProfile } from '../types/database';
 
 export const BATCH_MAX_CONCURRENT = 5;
-export const LAUNCH_GRACE_MS = 18_000;
+export const STARTUP_TIMEOUT_MS = 90_000;
+export const CLOSE_CONFIRM_POLLS = 2;
 export const LAUNCH_STAGGER_MS = 900;
 
 export type BatchProfileRef = Pick<
@@ -15,6 +16,7 @@ export interface ActiveBatchSlot {
   profileName: string;
   launchedAt: number;
   sawOpened: boolean;
+  missedPolls: number;
   preOpened: boolean;
 }
 
@@ -117,6 +119,7 @@ export function startOrAppendBatch(
         profileName: p.profile_name,
         launchedAt: now,
         sawOpened: true,
+        missedPolls: 0,
         preOpened: true,
       });
       preOpenedCount += 1;
@@ -160,29 +163,57 @@ export function startOrAppendBatch(
 
 /**
  * Reconciles activeSlots against live open ixBrowser IDs.
- * A slot finishes when it is absent from openedIds after either having been
- * observed open (`sawOpened === true`) or passing the launch grace period.
+ * - Never treats an unconfirmed slot (sawOpened === false) as closed on a short timer.
+ * - Only releases a slot as completed after sawOpened === true AND it stays absent
+ *   for `closeConfirmPolls` consecutive polls (preventing transient false opens).
+ * - If a launched profile never shows up open after `startupTimeoutMs`, moves it to
+ *   failedProfiles instead of counting it as completed.
  */
 export function reconcileBatchWithOpenedIds(
   state: BatchQueueState,
   openedIds: Set<string>,
   now = Date.now(),
-  graceMs = LAUNCH_GRACE_MS,
-): { nextState: BatchQueueState; newlyCompletedIds: string[] } {
+  startupTimeoutMs = STARTUP_TIMEOUT_MS,
+  closeConfirmPolls = CLOSE_CONFIRM_POLLS,
+): {
+  nextState: BatchQueueState;
+  newlyCompletedIds: string[];
+  timedOutProfiles: FailedBatchProfile[];
+} {
   if (state.status !== 'running' && state.activeSlots.length === 0) {
-    return { nextState: state, newlyCompletedIds: [] };
+    return { nextState: state, newlyCompletedIds: [], timedOutProfiles: [] };
   }
 
   const nextActive: ActiveBatchSlot[] = [];
   const newlyCompletedIds: string[] = [];
+  const timedOutProfiles: FailedBatchProfile[] = [];
 
   for (const slot of state.activeSlots) {
     if (openedIds.has(slot.ixProfileId)) {
-      nextActive.push(slot.sawOpened ? slot : { ...slot, sawOpened: true });
+      nextActive.push(
+        slot.sawOpened && slot.missedPolls === 0
+          ? slot
+          : { ...slot, sawOpened: true, missedPolls: 0 },
+      );
       continue;
     }
-    if (slot.sawOpened || now - slot.launchedAt >= graceMs) {
-      newlyCompletedIds.push(slot.ixProfileId);
+
+    if (slot.sawOpened) {
+      const nextMissed = slot.missedPolls + 1;
+      if (nextMissed >= closeConfirmPolls) {
+        newlyCompletedIds.push(slot.ixProfileId);
+      } else {
+        nextActive.push({ ...slot, missedPolls: nextMissed });
+      }
+      continue;
+    }
+
+    if (now - slot.launchedAt >= startupTimeoutMs) {
+      timedOutProfiles.push({
+        ixProfileId: slot.ixProfileId,
+        profileName: slot.profileName,
+        error: 'Profile window did not report as open within 90s',
+      });
     } else {
       nextActive.push(slot);
     }
@@ -193,15 +224,22 @@ export function reconcileBatchWithOpenedIds(
       ? [...state.completedIds, ...newlyCompletedIds]
       : state.completedIds;
 
+  const nextFailed =
+    timedOutProfiles.length > 0
+      ? [...state.failedProfiles, ...timedOutProfiles]
+      : state.failedProfiles;
+
   const updated: BatchQueueState = {
     ...state,
     activeSlots: nextActive,
     completedIds: nextCompleted,
+    failedProfiles: nextFailed,
   };
 
   return {
     nextState: finalizeIfDone(updated, now),
     newlyCompletedIds,
+    timedOutProfiles,
   };
 }
 
@@ -249,6 +287,7 @@ export function markBatchLaunchSuccess(
           profileName: item.profile_name,
           launchedAt: now,
           sawOpened: false,
+          missedPolls: 0,
           preOpened: false,
         },
       ];
