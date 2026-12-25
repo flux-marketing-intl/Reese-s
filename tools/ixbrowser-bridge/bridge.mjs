@@ -79,11 +79,12 @@ async function fetchAllProfiles() {
 
 async function getOpenedProfileIdSet() {
   const idSet = new Set();
-  let hadAnySuccess = false;
+  let hadApiSuccess = false;
   let lastErr = null;
 
   const collectFromList = (opened) => {
-    const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
+    const list = Array.isArray(opened) ? opened : opened?.data;
+    if (!Array.isArray(list)) throw new Error('Invalid ixBrowser opened-profile response');
     for (const item of list) {
       const pid = String(item?.profile_id ?? '').trim();
       if (pid) idSet.add(pid);
@@ -91,19 +92,25 @@ async function getOpenedProfileIdSet() {
   };
 
   try {
-    const opened = await callIxApi('/profile-opened-list', {});
+    const opened = await callIxApi('/profile-opened-list', {}, AbortSignal.timeout(5000));
     collectFromList(opened);
-    hadAnySuccess = true;
+    hadApiSuccess = true;
   } catch (err) {
     lastErr = err;
   }
 
   try {
-    const nativeOpened = await callIxApi('/native-client-profile-opened-list', {});
+    const nativeOpened = await callIxApi('/native-client-profile-opened-list', {}, AbortSignal.timeout(5000));
     collectFromList(nativeOpened);
-    hadAnySuccess = true;
+    hadApiSuccess = true;
   } catch (err) {
     if (!lastErr) lastErr = err;
+  }
+
+  if (!hadApiSuccess) {
+    const error = new Error('Could not verify open ixBrowser profiles. Check that the Local API is enabled.', { cause: lastErr });
+    error.statusCode = 503;
+    throw error;
   }
 
   const procScan = await listOpenWindowsByCachePath();
@@ -124,19 +131,15 @@ async function getOpenedProfileIdSet() {
         const pid = maps.byCachePath.get(cp);
         if (pid) idSet.add(pid);
       }
-      hadAnySuccess = true;
     } catch (err) {
-      if (!lastErr) lastErr = err;
+      const error = new Error('Could not match open ixBrowser processes to profiles.', { cause: err });
+      error.statusCode = 503;
+      throw error;
     }
-  } else if (procScan.ok) {
-    // Only trust an empty process scan as valid when at least ixBrowser API also responded or cache map is loaded
-    if (hadAnySuccess || cachedProfileMaps.byProfileId.size > 0) {
-      hadAnySuccess = true;
-    }
-  }
-
-  if (!hadAnySuccess && lastErr) {
-    throw lastErr;
+  } else if (!procScan.ok) {
+    const error = new Error('Could not scan Windows for open ixBrowser processes.');
+    error.statusCode = 503;
+    throw error;
   }
 
   return idSet;
@@ -152,6 +155,7 @@ async function closeProfileById(profileId) {
   }
 
   let closedByProcess = false;
+  let processStillOpen = false;
   try {
     const { byProfileId } = await getProfileCacheMaps();
     const cachePath = byProfileId.get(String(profileId));
@@ -160,7 +164,10 @@ async function closeProfileById(profileId) {
       const procScan = await listOpenWindowsByCachePath();
       const pids = procScan.byCachePath.get(cachePath) || [];
       if (pids.length > 0) {
-        closedByProcess = await closeWindowPids(pids);
+        await closeWindowPids(pids);
+        const afterClose = await listOpenWindowsByCachePath();
+        closedByProcess = afterClose.ok && !afterClose.byCachePath.has(cachePath);
+        processStillOpen = afterClose.ok && afterClose.byCachePath.has(cachePath);
       }
     }
   } catch {
@@ -169,6 +176,9 @@ async function closeProfileById(profileId) {
 
   if (apiErr && !closedByProcess) {
     throw apiErr;
+  }
+  if (processStillOpen) {
+    throw new Error('The ixBrowser profile process is still open after the close request.');
   }
   return { data: apiData, closedByProcess };
 }
@@ -274,11 +284,12 @@ async function closeWindowPids(pids) {
   return true;
 }
 
-async function callIxApi(path, body) {
+async function callIxApi(path, body, signal) {
   const res = await fetch(`${IX_API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
+    signal,
   });
 
   const text = await res.text();

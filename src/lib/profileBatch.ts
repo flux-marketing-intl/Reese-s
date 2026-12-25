@@ -229,8 +229,24 @@ export function reconcileBatchWithOpenedIds(
       ? [...state.failedProfiles, ...timedOutProfiles]
       : state.failedProfiles;
 
+  const queue = state.queue.filter((profile) => {
+    const ixProfileId = String(profile.ix_profile_id);
+    if (!openedIds.has(ixProfileId)) return true;
+    nextActive.push({
+      id: profile.id,
+      ixProfileId,
+      profileName: profile.profile_name,
+      launchedAt: now,
+      sawOpened: true,
+      missedPolls: 0,
+      preOpened: true,
+    });
+    return false;
+  });
+
   const updated: BatchQueueState = {
     ...state,
+    queue,
     activeSlots: nextActive,
     completedIds: nextCompleted,
     failedProfiles: nextFailed,
@@ -243,12 +259,12 @@ export function reconcileBatchWithOpenedIds(
   };
 }
 
-export function computeAvailableLaunchSlots(state: BatchQueueState): number {
+export function computeAvailableLaunchSlots(state: BatchQueueState, openedIds: Iterable<string> = []): number {
   if (state.status !== 'running') return 0;
-  return Math.max(
-    0,
-    state.maxConcurrent - state.activeSlots.length - state.launchingIds.length,
-  );
+  const occupied = new Set(openedIds);
+  for (const slot of state.activeSlots) occupied.add(slot.ixProfileId);
+  for (const id of state.launchingIds) occupied.add(id);
+  return Math.max(0, state.maxConcurrent - occupied.size);
 }
 
 export function dequeueNextBatchItem(

@@ -125,19 +125,10 @@ export async function fetchOpenedIxProfileIds(): Promise<{ ok: boolean; ids: Set
         return { ok: true, ids: new Set(body.openedIds.map((id) => String(id))) };
       }
     }
-  } catch (err) {
-    if (!isBridgeNetworkError(err)) return { ok: false, ids: new Set() };
-  }
-
-  try {
-    const data = await invokeDirectIxApi<
-      Array<{ profile_id?: number | string }> | { data?: Array<{ profile_id?: number | string }> }
-    >('/profile-opened-list', {}, 'Could not list open profiles');
-    const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
-    return { ok: true, ids: new Set(list.map((item) => String(item?.profile_id ?? '')).filter(Boolean)) };
   } catch {
     return { ok: false, ids: new Set() };
   }
+  return { ok: false, ids: new Set() };
 }
 
 export async function pingIxBrowserBridge(): Promise<{ ok: boolean; error?: string }> {

@@ -48,7 +48,7 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
   const pumpInFlightRef = useRef(false);
   const pendingOpenUntilRef = useRef<Map<string, number>>(new Map());
   const [openedProfileIds, setOpenedProfileIds] = useState<Set<string>>(() => new Set());
-  const latestRawOpenedRef = useRef<Set<string>>(new Set());
+  const refreshInFlightRef = useRef<Promise<Set<string> | null> | null>(null);
 
   const updateBatchState = useCallback(
     (updater: (prev: BatchQueueState) => BatchQueueState) => {
@@ -105,10 +105,18 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
 
     try {
       while (batchRef.current.status === 'running') {
-        const free = computeAvailableLaunchSlots(batchRef.current);
-        if (free <= 0 || batchRef.current.queue.length === 0) {
-          break;
+        if (computeAvailableLaunchSlots(batchRef.current) <= 0 || !batchRef.current.queue.length) break;
+        const opened = await fetchOpenedIxProfileIds();
+        const current = batchRef.current;
+        const head = current.queue[0];
+        if (!opened.ok || current.status !== 'running' || !head) break;
+        const occupied = new Set(opened.ids);
+        const now = Date.now();
+        for (const [id, until] of pendingOpenUntilRef.current) {
+          if (until > now) occupied.add(id);
         }
+        // The regular poll adopts a queued profile opened outside this batch.
+        if (occupied.has(String(head.ix_profile_id)) || computeAvailableLaunchSlots(current, occupied) <= 0) break;
 
         const { nextState, item } = dequeueNextBatchItem(batchRef.current);
         if (!item) break;
@@ -162,11 +170,19 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
     }
   }, [actorEmail, actorName, markProfilePendingOpen, notifyBatchFinishedIfChanged, queryClient, toast]);
 
-  const refreshOpenedProfiles = useCallback(async (): Promise<Set<string> | null> => {
+  const pollOpenedProfiles = useCallback(async (): Promise<Set<string> | null> => {
     const res = await fetchOpenedIxProfileIds();
-    if (!res.ok) return null;
-
-    latestRawOpenedRef.current = res.ids;
+    if (!res.ok) {
+      if (batchRef.current.activeSlots.some((slot) => slot.missedPolls > 0)) {
+        updateBatchState((prev) => ({
+          ...prev,
+          activeSlots: prev.activeSlots.map((slot) =>
+            slot.missedPolls > 0 ? { ...slot, missedPolls: 0 } : slot,
+          ),
+        }));
+      }
+      return null;
+    }
 
     const now = Date.now();
     const merged = new Set(res.ids);
@@ -192,7 +208,7 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
       }
       if (
         nextState.status === 'running' &&
-        computeAvailableLaunchSlots(nextState) > 0 &&
+        computeAvailableLaunchSlots(nextState, merged) > 0 &&
         nextState.queue.length > 0
       ) {
         void pumpBatchQueue();
@@ -200,7 +216,16 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
     }
 
     return res.ids;
-  }, [notifyBatchFinishedIfChanged, pumpBatchQueue]);
+  }, [notifyBatchFinishedIfChanged, pumpBatchQueue, updateBatchState]);
+
+  const refreshOpenedProfiles = useCallback(() => {
+    if (!refreshInFlightRef.current) {
+      refreshInFlightRef.current = pollOpenedProfiles().finally(() => {
+        refreshInFlightRef.current = null;
+      });
+    }
+    return refreshInFlightRef.current;
+  }, [pollOpenedProfiles]);
 
   // Keep polling open ixBrowser windows faster while a batch is active (2.5s vs 5s visible-only)
   useEffect(() => {
@@ -254,7 +279,11 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
         profileLookupRef.current.set(p.id, p);
       }
 
-      const freshOpened = (await refreshOpenedProfiles()) ?? latestRawOpenedRef.current;
+      const freshOpened = await refreshOpenedProfiles();
+      if (!freshOpened) {
+        toast('Could not verify open profiles. Check the ixBrowser Local API and bridge.', 'error');
+        return;
+      }
 
       const { nextState, addedCount, skippedInactive, preOpenedCount } = startOrAppendBatch(
         batchRef.current,

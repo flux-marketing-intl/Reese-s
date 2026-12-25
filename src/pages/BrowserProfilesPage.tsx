@@ -261,6 +261,10 @@ export function BrowserProfilesPage() {
         toast('Inactive profiles cannot be launched. Set status to Active first.', 'error');
         return;
       }
+      if (batchState.status === 'running') {
+        await startBatchProfiles([p]);
+        return;
+      }
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
         markProfilePendingOpen(p.ix_profile_id, 8000);
@@ -284,11 +288,13 @@ export function BrowserProfilesPage() {
       }
     },
     [
+      batchState.status,
       markProfilePendingOpen,
       profile?.email,
       profile?.full_name,
       queryClient,
       refreshOpenedProfiles,
+      startBatchProfiles,
       toast,
       user?.email,
     ],

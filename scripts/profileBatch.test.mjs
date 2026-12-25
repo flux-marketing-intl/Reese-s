@@ -58,6 +58,19 @@ test('counts already-open selected profiles toward the 5 concurrent slots withou
   assert.equal(computeAvailableLaunchSlots(nextState), 3);
 });
 
+test('counts unrelated open profiles and adopts queued profiles opened outside the batch', () => {
+  const opened = new Set(['901', '902', '903', '904', '905']);
+  const { nextState } = startOrAppendBatch(createIdleBatchState(), makeProfiles(2), opened);
+  assert.equal(computeAvailableLaunchSlots(nextState, opened), 0);
+
+  const changed = new Set(['101', '901', '902', '903']);
+  const { nextState: reconciled } = reconcileBatchWithOpenedIds(nextState, changed);
+  assert.equal(reconciled.activeSlots[0].ixProfileId, '101');
+  assert.equal(reconciled.activeSlots[0].sawOpened, true);
+  assert.deepEqual(reconciled.queue.map((profile) => profile.ix_profile_id), ['102']);
+  assert.equal(computeAvailableLaunchSlots(reconciled, changed), 1);
+});
+
 test('never opens more than 5 while unconfirmed slots exist and requires 2 close polls', () => {
   const selected = makeProfiles(6);
   let state = startOrAppendBatch(
