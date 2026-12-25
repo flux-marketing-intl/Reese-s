@@ -13,10 +13,12 @@ import {
   normalizeUsPhone,
   readJsonBodyWithinLimit,
   resolveMessageOrigin,
+  sha256Hex,
   validateClaimOutboxPayload,
   validateHeartbeatPayload,
   validateIngestPayload,
   validateReportOutboxPayload,
+  validateUploadAttachmentPayload,
   verifyConnectorKey,
   type ChatOutboxStatus,
 } from './helpers.ts';
@@ -386,6 +388,44 @@ Deno.serve(async (req: Request) => {
 
       console.info(`[chat-connector] action=report_outbox status=${status}`);
       return json({ ok: true });
+    }
+
+    if (action === 'upload_attachment') {
+      const { raw_phone, attachment_id, bytes, mime, ext } = validateUploadAttachmentPayload(payload);
+      const normalizedPhone = normalizeUsPhone(raw_phone);
+      if (!normalizedPhone) {
+        throw new HttpError(400, 'Valid US phone number is required');
+      }
+
+      const knownNumbers = await fetchKnownWhitelist(adminClient);
+      if (!knownNumbers.has(normalizedPhone)) {
+        return json({ error: 'Phone is not in contact whitelist' }, 403);
+      }
+
+      const idDigest = (await sha256Hex(attachment_id)).slice(0, 32);
+      const storagePath = `${normalizedPhone.slice(1)}/${idDigest}.${ext}`;
+
+      const { error: uploadErr } = await adminClient.storage
+        .from('chat-attachments')
+        .upload(storagePath, bytes, {
+          contentType: mime,
+          upsert: true,
+          cacheControl: '31536000',
+        });
+
+      if (uploadErr) {
+        throw new HttpError(500, 'Failed to store chat attachment');
+      }
+
+      console.info(
+        `[chat-connector] action=upload_attachment mime=${mime} bytes=${bytes.byteLength}`,
+      );
+      return json({
+        ok: true,
+        storage_path: storagePath,
+        mime,
+        size: bytes.byteLength,
+      });
     }
 
     return json({ error: `Unsupported action: ${action}` }, 400);

@@ -354,9 +354,13 @@ export type ChatConversationSummary = Pick<
 >;
 
 export interface ChatAttachmentMeta {
+  attachment_id?: string;
   name?: string;
   mime?: string;
   size?: number;
+  storage_path?: string;
+  width?: number;
+  height?: number;
 }
 
 export interface ChatMessage {

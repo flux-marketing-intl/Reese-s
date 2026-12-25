@@ -10,7 +10,6 @@ import {
   Copy,
   Loader2,
   Minus,
-  Paperclip,
   RotateCcw,
   Send,
   X,
@@ -23,6 +22,7 @@ import {
   useSendChatMessage,
 } from '../../hooks/useChat';
 import { useToast } from '../../contexts/ToastContext';
+import { ChatAttachmentList } from './ChatAttachmentGallery';
 import {
   bridgeIsOnline,
   getOutgoingMessageDeliveryState,
@@ -205,16 +205,11 @@ function MessageBubble({ message }: { message: ChatMessage }) {
     <div className={`flex flex-col gap-1 ${outgoing ? 'items-end' : 'items-start'}`}>
       <div className={`max-w-[85%] whitespace-pre-wrap break-words px-3 py-2 text-[13px] leading-snug ${bubbleClass}`}>
         {message.body}
-        {attachments.length > 0 && (
-          <div className={`flex flex-col gap-0.5 ${message.body ? 'mt-1.5' : ''}`}>
-            {attachments.map((a, i) => (
-              <span key={i} className="inline-flex items-center gap-1 text-[11.5px] opacity-90">
-                <Paperclip size={11} />
-                {a.name || a.mime || 'Attachment'}
-              </span>
-            ))}
-          </div>
-        )}
+        <ChatAttachmentList
+          attachments={attachments}
+          outgoing={outgoing}
+          hasBody={Boolean(message.body)}
+        />
       </div>
       <div
         className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[10.5px] ${

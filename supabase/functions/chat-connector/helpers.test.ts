@@ -4,17 +4,20 @@ import {
   MAX_INGEST_MESSAGES,
   MAX_MESSAGE_BODY_CHARS,
   MAX_REQUEST_BYTES,
+  MAX_UPLOAD_ATTACHMENT_BYTES,
   deduplicateConversationMessages,
   isOutboxTransitionAllowed,
   normalizeUsPhone,
   readJsonBodyWithinLimit,
   resolveMessageOrigin,
   sha256Hex,
+  sniffImageFormat,
   timingSafeEqualHex,
   validateClaimOutboxPayload,
   validateHeartbeatPayload,
   validateIngestPayload,
   validateReportOutboxPayload,
+  validateUploadAttachmentPayload,
   verifyConnectorKey,
   type ChatOutboxStatus,
   type ReportOutboxTargetStatus,
@@ -345,4 +348,125 @@ Deno.test('report_outbox validates payloads and enforces exact transition rules'
       `lookup map ${from} -> ${to}`,
     );
   }
+});
+
+Deno.test('ingest attachment metadata and upload_attachment validate storage fields and image bytes', () => {
+  const withStorage = validateIngestPayload({
+    conversations: [
+      {
+        phone: '+15125550142',
+        bridge_conversation_id: 'c1',
+        protocol: 'rcs',
+        messages: [
+          {
+            bridge_message_id: 'm1',
+            direction: 'incoming',
+            body: '',
+            attachments: [
+              {
+                attachment_id: 'att-1',
+                name: 'photo.jpg',
+                mime: 'image/jpeg',
+                size: 42100,
+                storage_path: '15125550142/0123456789abcdef0123456789abcdef.jpg',
+                width: 600,
+                height: 450,
+              },
+            ],
+            status: 'delivered',
+            origin: '',
+            sent_at: '2026-12-25T10:00:00Z',
+          },
+        ],
+      },
+    ],
+  });
+  assertEqual(
+    withStorage.conversations[0].messages[0].attachments[0].storage_path,
+    '15125550142/0123456789abcdef0123456789abcdef.jpg',
+    'valid storage_path retained',
+  );
+
+  assertThrowsHttp(
+    () =>
+      validateIngestPayload({
+        conversations: [
+          {
+            phone: '+15125550142',
+            bridge_conversation_id: 'c1',
+            protocol: 'rcs',
+            messages: [
+              {
+                bridge_message_id: 'm1',
+                direction: 'incoming',
+                body: '',
+                attachments: [{ storage_path: '../secret.jpg' }],
+                status: 'delivered',
+                origin: '',
+                sent_at: '2026-12-25T10:00:00Z',
+              },
+            ],
+          },
+        ],
+      }),
+    400,
+    'path traversal storage_path rejected',
+  );
+
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const jpegB64 = btoa(String.fromCharCode(...jpegBytes));
+  const parsedUpload = validateUploadAttachmentPayload({
+    phone: '(512) 555-0142',
+    attachment_id: 'att-xyz',
+    data_base64: jpegB64,
+  });
+  assertEqual(parsedUpload.mime, 'image/jpeg', 'JPEG magic bytes detected');
+  assertEqual(parsedUpload.ext, 'jpg', 'JPEG ext chosen');
+  assertEqual(parsedUpload.bytes.byteLength, jpegBytes.byteLength, 'decoded byte length');
+
+  assertEqual(
+    sniffImageFormat(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))?.mime,
+    'image/png',
+    'PNG magic sniff',
+  );
+  assertEqual(
+    sniffImageFormat(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]))?.mime,
+    'image/gif',
+    'GIF89a magic sniff',
+  );
+  assertEqual(
+    sniffImageFormat(
+      new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]),
+    )?.mime,
+    'image/webp',
+    'WebP magic sniff',
+  );
+
+  assertThrowsHttp(
+    () =>
+      validateUploadAttachmentPayload({
+        phone: '+15125550142',
+        attachment_id: 'att-bad',
+        data_base64: btoa('<html><script>alert(1)</script></html>'),
+      }),
+    400,
+    'non-image bytes rejected',
+  );
+
+  const huge = new Uint8Array(MAX_UPLOAD_ATTACHMENT_BYTES + 1);
+  huge[0] = 0xff;
+  huge[1] = 0xd8;
+  huge[2] = 0xff;
+  let hugeBin = '';
+  for (let i = 0; i < huge.length; i++) hugeBin += String.fromCharCode(huge[i]);
+  assertThrowsHttp(
+    () =>
+      validateUploadAttachmentPayload({
+        phone: '+15125550142',
+        attachment_id: 'att-huge',
+        data_base64: btoa(hugeBin),
+      }),
+    413,
+    'oversize binary rejected',
+  );
 });

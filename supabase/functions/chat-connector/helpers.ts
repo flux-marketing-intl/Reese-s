@@ -1,4 +1,5 @@
 export const MAX_REQUEST_BYTES = 1_048_576; // 1 MB
+export const MAX_UPLOAD_ATTACHMENT_BYTES = 524_288; // 512 KB binary (~683 KB base64)
 export const MAX_INGEST_MESSAGES = 200;
 export const MAX_MESSAGE_BODY_CHARS = 20_000;
 export const DEFAULT_CLAIM_LIMIT = 5;
@@ -17,10 +18,24 @@ export type ChatOutboxStatus =
   | 'canceled';
 export type ReportOutboxTargetStatus = 'accepted' | 'confirmed' | 'rejected' | 'ambiguous';
 
+export type SupportedImageMime = 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+
 export interface ValidatedAttachment {
+  attachment_id?: string;
   name?: string;
   mime?: string;
   size?: number;
+  storage_path?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface ValidatedUploadAttachmentPayload {
+  raw_phone: string;
+  attachment_id: string;
+  bytes: Uint8Array;
+  mime: SupportedImageMime;
+  ext: 'jpg' | 'png' | 'webp' | 'gif';
 }
 
 export interface ValidatedIngestMessage {
@@ -73,6 +88,8 @@ const VALID_ORIGINS = new Set<string>(['', 'crm', 'phone']);
 const VALID_REPORT_STATUSES = new Set<string>(['accepted', 'confirmed', 'rejected', 'ambiguous']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const STORAGE_PATH_RE = /^[a-zA-Z0-9][a-zA-Z0-9/_-]{2,200}\.(jpg|jpeg|png|webp|gif)$/i;
+const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /**
  * Allowed status transitions for report_outbox:
@@ -261,6 +278,16 @@ function sanitizeAttachments(raw: unknown): ValidatedAttachment[] {
     }
     const obj = item as Record<string, unknown>;
     const clean: ValidatedAttachment = {};
+    if (obj.attachment_id !== undefined && obj.attachment_id !== null) {
+      if (typeof obj.attachment_id !== 'string') {
+        throw new HttpError(400, 'attachment.attachment_id must be a string');
+      }
+      const id = obj.attachment_id.trim();
+      if (id.length > 256) {
+        throw new HttpError(400, 'attachment.attachment_id exceeds maximum length');
+      }
+      if (id) clean.attachment_id = id;
+    }
     if (obj.name !== undefined && obj.name !== null) {
       if (typeof obj.name !== 'string') throw new HttpError(400, 'attachment.name must be a string');
       clean.name = obj.name;
@@ -275,9 +302,154 @@ function sanitizeAttachments(raw: unknown): ValidatedAttachment[] {
       }
       clean.size = obj.size;
     }
+    if (obj.storage_path !== undefined && obj.storage_path !== null) {
+      if (typeof obj.storage_path !== 'string') {
+        throw new HttpError(400, 'attachment.storage_path must be a string');
+      }
+      const storagePath = obj.storage_path.trim();
+      if (
+        !storagePath ||
+        storagePath.includes('..') ||
+        storagePath.includes('//') ||
+        !STORAGE_PATH_RE.test(storagePath)
+      ) {
+        throw new HttpError(400, 'attachment.storage_path is invalid');
+      }
+      clean.storage_path = storagePath;
+    }
+    if (obj.width !== undefined && obj.width !== null) {
+      if (
+        typeof obj.width !== 'number' ||
+        !Number.isInteger(obj.width) ||
+        obj.width < 1 ||
+        obj.width > 16_384
+      ) {
+        throw new HttpError(400, 'attachment.width must be a positive integer');
+      }
+      clean.width = obj.width;
+    }
+    if (obj.height !== undefined && obj.height !== null) {
+      if (
+        typeof obj.height !== 'number' ||
+        !Number.isInteger(obj.height) ||
+        obj.height < 1 ||
+        obj.height > 16_384
+      ) {
+        throw new HttpError(400, 'attachment.height must be a positive integer');
+      }
+      clean.height = obj.height;
+    }
     out.push(clean);
   }
   return out;
+}
+
+export function sniffImageFormat(
+  bytes: Uint8Array,
+): { mime: SupportedImageMime; ext: 'jpg' | 'png' | 'webp' | 'gif' } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: 'jpg' };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mime: 'image/png', ext: 'png' };
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return { mime: 'image/gif', ext: 'gif' };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  return null;
+}
+
+export function decodeBase64Bytes(raw: string): Uint8Array {
+  const cleaned = raw.replace(/\s+/g, '');
+  if (!cleaned || cleaned.length % 4 !== 0 || !BASE64_RE.test(cleaned)) {
+    throw new HttpError(400, 'data_base64 must be valid base64');
+  }
+  const maxEncodedLen = Math.ceil(MAX_UPLOAD_ATTACHMENT_BYTES / 3) * 4;
+  if (cleaned.length > maxEncodedLen) {
+    throw new HttpError(413, 'Attachment exceeds 512 KB compressed limit');
+  }
+  let binary: string;
+  try {
+    binary = atob(cleaned);
+  } catch {
+    throw new HttpError(400, 'data_base64 must be valid base64');
+  }
+  if (binary.length === 0) {
+    throw new HttpError(400, 'Attachment data is empty');
+  }
+  if (binary.length > MAX_UPLOAD_ATTACHMENT_BYTES) {
+    throw new HttpError(413, 'Attachment exceeds 512 KB compressed limit');
+  }
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+export function validateUploadAttachmentPayload(
+  payload: Record<string, unknown>,
+): ValidatedUploadAttachmentPayload {
+  const rawPhone = typeof payload.phone === 'string' ? payload.phone.trim() : '';
+  if (!rawPhone) {
+    throw new HttpError(400, 'upload_attachment requires phone');
+  }
+
+  if (typeof payload.attachment_id !== 'string' || !payload.attachment_id.trim()) {
+    throw new HttpError(400, 'upload_attachment requires a non-empty attachment_id');
+  }
+  const attachmentId = payload.attachment_id.trim();
+  if (attachmentId.length > 256) {
+    throw new HttpError(400, 'attachment_id exceeds maximum length');
+  }
+
+  if (typeof payload.data_base64 !== 'string' || !payload.data_base64.trim()) {
+    throw new HttpError(400, 'upload_attachment requires data_base64');
+  }
+  const bytes = decodeBase64Bytes(payload.data_base64);
+  const detected = sniffImageFormat(bytes);
+  if (!detected) {
+    throw new HttpError(400, 'Attachment data must be JPEG, PNG, WebP, or GIF');
+  }
+
+  return {
+    raw_phone: rawPhone,
+    attachment_id: attachmentId,
+    bytes,
+    mime: detected.mime,
+    ext: detected.ext,
+  };
 }
 
 export function validateIngestPayload(payload: Record<string, unknown>): ValidatedIngestPayload {
