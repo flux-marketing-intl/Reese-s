@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Check, FolderPlus, Layers, Pencil, Plus, Rocket, Search, Square, Trash2, X } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { launchIxBrowserProfile, stopIxBrowserProfile } from '../../lib/ixbrowser';
+import { stopIxBrowserProfile } from '../../lib/ixbrowser';
+import { launchIxProfileWithRetry, recordBrowserProfileLaunch } from '../../lib/profileLaunch';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import type { BrowserProfile, LaunchHistoryEntry } from '../../types/database';
+import type { BrowserProfile } from '../../types/database';
 import { Button, Input } from '../ui/Primitives';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 
@@ -29,33 +30,6 @@ function writeDraftGroups(names: string[]) {
   } catch {
     // Ignore storage write error
   }
-}
-
-async function launchWithRetry(profileId: string): Promise<boolean> {
-  for (let attempt = 1; attempt <= GROUP_LAUNCH_ATTEMPTS; attempt++) {
-    try {
-      await launchIxBrowserProfile(profileId);
-      return true;
-    } catch {
-      if (attempt < GROUP_LAUNCH_ATTEMPTS) await sleep(1500);
-    }
-  }
-  return false;
-}
-
-async function recordProfileLaunch(p: BrowserProfile, who: string, email: string | null) {
-  const nowIso = new Date().toISOString();
-  const prevHistory = Array.isArray(p.launch_history) ? p.launch_history : [];
-  const nextHistory: LaunchHistoryEntry[] = [{ at: nowIso, by: who }, ...prevHistory].slice(0, 100);
-  await supabase
-    .from('browser_profiles')
-    .update({
-      last_launched_at: nowIso,
-      launched_by_name: who,
-      launched_by_email: email,
-      launch_history: nextHistory,
-    })
-    .eq('id', p.id);
 }
 
 export function GroupsManager({
@@ -177,9 +151,9 @@ export function GroupsManager({
   const launchOne = async (p: BrowserProfile) => {
     if (launchBusy) return;
     setLaunchingProfileId(p.id);
-    const ok = await launchWithRetry(p.ix_profile_id);
+    const { ok } = await launchIxProfileWithRetry(p.ix_profile_id, GROUP_LAUNCH_ATTEMPTS);
     if (ok) {
-      await recordProfileLaunch(p, actorName, actorEmail);
+      await recordBrowserProfileLaunch(p, actorName, actorEmail);
       toast(`Launched ${p.profile_name}`);
     } else {
       toast(`Could not launch ${p.profile_name} after 3 tries. Check ixBrowser & Bridge.`, 'error');
@@ -253,10 +227,10 @@ export function GroupsManager({
 
     for (let i = 0; i < launchable.length; i++) {
       const p = launchable[i];
-      const ok = await launchWithRetry(p.ix_profile_id);
+      const { ok } = await launchIxProfileWithRetry(p.ix_profile_id, GROUP_LAUNCH_ATTEMPTS);
       if (ok) {
         success++;
-        await recordProfileLaunch(p, actorName, actorEmail);
+        await recordBrowserProfileLaunch(p, actorName, actorEmail);
       } else {
         failed.push(p.profile_name);
       }

@@ -34,6 +34,126 @@ function coerceProfileId(rawId) {
   return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
 }
 
+async function readJsonBody(req, maxBytes = 64 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      const err = new Error('Request body too large');
+      err.statusCode = 413;
+      throw err;
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const err = new Error('Invalid JSON payload');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+async function fetchAllProfiles() {
+  const limit = 100;
+  const profiles = [];
+  let total = 0;
+
+  for (let page = 1; page <= 20; page++) {
+    const resData = await callIxApi('/profile-list', { page, limit });
+    const batch = Array.isArray(resData?.data) ? resData.data : [];
+    if (typeof resData?.total === 'number') {
+      total = resData.total;
+    }
+    profiles.push(...batch);
+    if (batch.length < limit || (total > 0 && profiles.length >= total)) {
+      break;
+    }
+  }
+
+  return { total: total || profiles.length, profiles };
+}
+
+async function getOpenedProfileIdSet() {
+  const idSet = new Set();
+  try {
+    const opened = await callIxApi('/profile-opened-list', {});
+    const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
+    for (const item of list) {
+      const pid = String(item?.profile_id ?? '').trim();
+      if (pid) idSet.add(pid);
+    }
+  } catch {
+    // Continue with process check below
+  }
+
+  try {
+    const [openWindows, maps] = await Promise.all([
+      listOpenWindowsByCachePath(),
+      getProfileCacheMaps(),
+    ]);
+    for (const cp of openWindows.keys()) {
+      const pid = maps.byCachePath.get(cp);
+      if (pid) idSet.add(pid);
+    }
+  } catch {
+    // Ignore process inspection failure
+  }
+
+  return idSet;
+}
+
+async function closeProfileById(profileId) {
+  let apiData = {};
+  let apiErr = null;
+  try {
+    apiData = await callIxApi('/profile-close', { profile_id: profileId });
+  } catch (err) {
+    apiErr = err;
+  }
+
+  let closedByProcess = false;
+  try {
+    const { byProfileId } = await getProfileCacheMaps();
+    const cachePath = byProfileId.get(String(profileId));
+    if (cachePath) {
+      await new Promise((r) => setTimeout(r, 250));
+      const openMap = await listOpenWindowsByCachePath();
+      const pids = openMap.get(cachePath) || [];
+      if (pids.length > 0) {
+        closedByProcess = await closeWindowPids(pids);
+      }
+    }
+  } catch {
+    // Ignore process fallback lookup errors
+  }
+
+  if (apiErr && !closedByProcess) {
+    throw apiErr;
+  }
+  return { data: apiData, closedByProcess };
+}
+
+async function findProfileByName(rawName) {
+  const target = String(rawName || '').trim().toLowerCase();
+  if (!target) return null;
+
+  const { profiles } = await fetchAllProfiles();
+  const matches = profiles.filter(
+    (item) => String(item?.name ?? '').trim().toLowerCase() === target,
+  );
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0];
+
+  // Prefer an open profile when duplicate names exist
+  const openedIds = await getOpenedProfileIdSet();
+  const openMatch = matches.find((item) => openedIds.has(String(item?.profile_id ?? '').trim()));
+  return openMatch || matches[0];
+}
+
 const CACHE_MAP_TTL_MS = 60_000;
 let cachedProfileMaps = {
   fetchedAt: 0,
@@ -177,25 +297,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/profiles') {
-      const limit = 100;
-      const profiles = [];
-      let total = 0;
-
-      for (let page = 1; page <= 20; page++) {
-        const resData = await callIxApi('/profile-list', { page, limit });
-        const batch = Array.isArray(resData?.data) ? resData.data : [];
-        if (typeof resData?.total === 'number') {
-          total = resData.total;
-        }
-        profiles.push(...batch);
-        if (batch.length < limit || (total > 0 && profiles.length >= total)) {
-          break;
-        }
-      }
-
+      const { total, profiles } = await fetchAllProfiles();
       sendJson(res, 200, {
         ok: true,
-        total: total || profiles.length,
+        total,
         profiles,
       });
       return;
@@ -223,64 +328,83 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Missing profile_id' });
         return;
       }
+      const result = await closeProfileById(profileId);
+      sendJson(res, 200, { ok: true, data: result.data, closedByProcess: result.closedByProcess });
+      return;
+    }
 
-      let apiData = {};
-      let apiErr = null;
-      try {
-        apiData = await callIxApi('/profile-close', { profile_id: profileId });
-      } catch (err) {
-        apiErr = err;
+    if (pathname === '/stop-profile' || pathname.startsWith('/stop-by-name/')) {
+      let body = {};
+      if (req.method === 'POST') {
+        body = await readJsonBody(req);
+      }
+      const rawId =
+        body?.profileId ??
+        body?.ixProfileId ??
+        body?.profile_id ??
+        url.searchParams.get('profileId') ??
+        '';
+      const rawName = pathname.startsWith('/stop-by-name/')
+        ? decodeURIComponent(pathname.slice('/stop-by-name/'.length))
+        : (body?.profileName ?? body?.accountUsed ?? body?.name ?? url.searchParams.get('name') ?? '');
+
+      let resolvedId = coerceProfileId(rawId);
+      let resolvedName = String(rawName || '').trim();
+      let closedBy = resolvedId ? 'id' : 'name';
+
+      if (!resolvedId && resolvedName) {
+        const matched = await findProfileByName(resolvedName);
+        if (!matched?.profile_id) {
+          sendJson(res, 404, {
+            ok: false,
+            error: `No ixBrowser profile matched name "${resolvedName}"`,
+          });
+          return;
+        }
+        resolvedId = coerceProfileId(matched.profile_id);
+        resolvedName = String(matched.name || resolvedName).trim();
       }
 
-      let closedByProcess = false;
+      if (!resolvedId) {
+        sendJson(res, 400, { ok: false, error: 'Missing profileId or profileName' });
+        return;
+      }
+
       try {
-        const { byProfileId } = await getProfileCacheMaps();
-        const cachePath = byProfileId.get(String(profileId));
-        if (cachePath) {
-          await new Promise((r) => setTimeout(r, 250));
-          const openMap = await listOpenWindowsByCachePath();
-          const pids = openMap.get(cachePath) || [];
-          if (pids.length > 0) {
-            closedByProcess = await closeWindowPids(pids);
+        const result = await closeProfileById(resolvedId);
+        sendJson(res, 200, {
+          ok: true,
+          closedBy,
+          profileId: String(resolvedId),
+          profileName: resolvedName,
+          data: result.data,
+          closedByProcess: result.closedByProcess,
+        });
+      } catch (idErr) {
+        // If explicit ID failed and a profileName fallback exists, try resolving by name once
+        if (closedBy === 'id' && resolvedName) {
+          const matched = await findProfileByName(resolvedName);
+          const fallbackId = matched?.profile_id ? coerceProfileId(matched.profile_id) : '';
+          if (fallbackId && String(fallbackId) !== String(resolvedId)) {
+            const result = await closeProfileById(fallbackId);
+            sendJson(res, 200, {
+              ok: true,
+              closedBy: 'name',
+              profileId: String(fallbackId),
+              profileName: String(matched.name || resolvedName).trim(),
+              data: result.data,
+              closedByProcess: result.closedByProcess,
+            });
+            return;
           }
         }
-      } catch {
-        // Ignore process fallback lookup errors
+        throw idErr;
       }
-
-      if (apiErr && !closedByProcess) {
-        throw apiErr;
-      }
-      sendJson(res, 200, { ok: true, data: apiData, closedByProcess });
       return;
     }
 
     if (pathname === '/opened') {
-      const idSet = new Set();
-      try {
-        const opened = await callIxApi('/profile-opened-list', {});
-        const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
-        for (const item of list) {
-          const pid = String(item?.profile_id ?? '').trim();
-          if (pid) idSet.add(pid);
-        }
-      } catch {
-        // Continue with process check below
-      }
-
-      try {
-        const [openWindows, maps] = await Promise.all([
-          listOpenWindowsByCachePath(),
-          getProfileCacheMaps(),
-        ]);
-        for (const cp of openWindows.keys()) {
-          const pid = maps.byCachePath.get(cp);
-          if (pid) idSet.add(pid);
-        }
-      } catch {
-        // Ignore process inspection failure
-      }
-
+      const idSet = await getOpenedProfileIdSet();
       sendJson(res, 200, { ok: true, openedIds: Array.from(idSet) });
       return;
     }
@@ -291,17 +415,8 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Missing profile_id' });
         return;
       }
-      const opened = await callIxApi('/profile-opened-list', {});
-      const list = Array.isArray(opened) ? opened : Array.isArray(opened?.data) ? opened.data : [];
-      let isOpen = list.some((item) => String(item?.profile_id) === String(profileId));
-      if (!isOpen) {
-        const [openWindows, maps] = await Promise.all([
-          listOpenWindowsByCachePath(),
-          getProfileCacheMaps(),
-        ]);
-        const cp = maps.byProfileId.get(String(profileId));
-        if (cp && openWindows.has(cp)) isOpen = true;
-      }
+      const openedIds = await getOpenedProfileIdSet();
+      const isOpen = openedIds.has(String(profileId));
       sendJson(res, 200, { ok: true, status: isOpen ? 'open' : 'closed' });
       return;
     }

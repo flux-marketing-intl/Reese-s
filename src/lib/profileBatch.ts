@@ -1,0 +1,291 @@
+import type { BrowserProfile } from '../types/database';
+
+export const BATCH_MAX_CONCURRENT = 5;
+export const LAUNCH_GRACE_MS = 18_000;
+export const LAUNCH_STAGGER_MS = 900;
+
+export type BatchProfileRef = Pick<
+  BrowserProfile,
+  'id' | 'ix_profile_id' | 'profile_name' | 'is_active'
+>;
+
+export interface ActiveBatchSlot {
+  id: string;
+  ixProfileId: string;
+  profileName: string;
+  launchedAt: number;
+  sawOpened: boolean;
+  preOpened: boolean;
+}
+
+export interface FailedBatchProfile {
+  ixProfileId: string;
+  profileName: string;
+  error: string;
+}
+
+export interface BatchQueueState {
+  status: 'idle' | 'running' | 'completed' | 'stopped';
+  maxConcurrent: number;
+  queue: BatchProfileRef[];
+  activeSlots: ActiveBatchSlot[];
+  launchingIds: string[];
+  completedIds: string[];
+  failedProfiles: FailedBatchProfile[];
+  skippedInactiveCount: number;
+  totalEnqueued: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+}
+
+export function createIdleBatchState(
+  maxConcurrent = BATCH_MAX_CONCURRENT,
+): BatchQueueState {
+  return {
+    status: 'idle',
+    maxConcurrent,
+    queue: [],
+    activeSlots: [],
+    launchingIds: [],
+    completedIds: [],
+    failedProfiles: [],
+    skippedInactiveCount: 0,
+    totalEnqueued: 0,
+    startedAt: null,
+    finishedAt: null,
+  };
+}
+
+function finalizeIfDone(state: BatchQueueState, now: number): BatchQueueState {
+  if (
+    state.status === 'running' &&
+    state.queue.length === 0 &&
+    state.activeSlots.length === 0 &&
+    state.launchingIds.length === 0
+  ) {
+    return {
+      ...state,
+      status: 'completed',
+      finishedAt: now,
+    };
+  }
+  return state;
+}
+
+/**
+ * Starts a new batch or appends newly selected profiles to an active queue.
+ * - Inactive profiles are skipped and counted.
+ * - Selected profiles already open in ixBrowser join activeSlots as monitored
+ *   concurrent slots so they count toward the maxConcurrent cap without relaunching.
+ */
+export function startOrAppendBatch(
+  prev: BatchQueueState,
+  selectedProfiles: BatchProfileRef[],
+  openedIds: Set<string>,
+  maxConcurrent = BATCH_MAX_CONCURRENT,
+  now = Date.now(),
+): { nextState: BatchQueueState; addedCount: number; skippedInactive: number; preOpenedCount: number } {
+  const base =
+    prev.status === 'running' ? prev : createIdleBatchState(maxConcurrent);
+
+  const trackedIxIds = new Set<string>([
+    ...base.queue.map((p) => String(p.ix_profile_id)),
+    ...base.activeSlots.map((s) => s.ixProfileId),
+    ...base.launchingIds,
+  ]);
+
+  const nextQueue = [...base.queue];
+  const nextActiveSlots = [...base.activeSlots];
+  let skippedInactive = 0;
+  let addedCount = 0;
+  let preOpenedCount = 0;
+
+  for (const p of selectedProfiles) {
+    const ixId = String(p.ix_profile_id ?? '').trim();
+    if (!ixId || trackedIxIds.has(ixId)) continue;
+
+    if (p.is_active === false) {
+      skippedInactive += 1;
+      continue;
+    }
+
+    trackedIxIds.add(ixId);
+    if (openedIds.has(ixId)) {
+      nextActiveSlots.push({
+        id: p.id,
+        ixProfileId: ixId,
+        profileName: p.profile_name,
+        launchedAt: now,
+        sawOpened: true,
+        preOpened: true,
+      });
+      preOpenedCount += 1;
+    } else {
+      nextQueue.push({
+        id: p.id,
+        ix_profile_id: ixId,
+        profile_name: p.profile_name,
+        is_active: p.is_active,
+      });
+    }
+    addedCount += 1;
+  }
+
+  if (addedCount === 0 && base.status !== 'running') {
+    return {
+      nextState: {
+        ...base,
+        skippedInactiveCount: base.skippedInactiveCount + skippedInactive,
+      },
+      addedCount: 0,
+      skippedInactive,
+      preOpenedCount: 0,
+    };
+  }
+
+  const nextState: BatchQueueState = {
+    ...base,
+    status: 'running',
+    maxConcurrent,
+    queue: nextQueue,
+    activeSlots: nextActiveSlots,
+    skippedInactiveCount: base.skippedInactiveCount + skippedInactive,
+    totalEnqueued: base.totalEnqueued + addedCount,
+    startedAt: base.startedAt ?? now,
+    finishedAt: null,
+  };
+
+  return { nextState, addedCount, skippedInactive, preOpenedCount };
+}
+
+/**
+ * Reconciles activeSlots against live open ixBrowser IDs.
+ * A slot finishes when it is absent from openedIds after either having been
+ * observed open (`sawOpened === true`) or passing the launch grace period.
+ */
+export function reconcileBatchWithOpenedIds(
+  state: BatchQueueState,
+  openedIds: Set<string>,
+  now = Date.now(),
+  graceMs = LAUNCH_GRACE_MS,
+): { nextState: BatchQueueState; newlyCompletedIds: string[] } {
+  if (state.status !== 'running' && state.activeSlots.length === 0) {
+    return { nextState: state, newlyCompletedIds: [] };
+  }
+
+  const nextActive: ActiveBatchSlot[] = [];
+  const newlyCompletedIds: string[] = [];
+
+  for (const slot of state.activeSlots) {
+    if (openedIds.has(slot.ixProfileId)) {
+      nextActive.push(slot.sawOpened ? slot : { ...slot, sawOpened: true });
+      continue;
+    }
+    if (slot.sawOpened || now - slot.launchedAt >= graceMs) {
+      newlyCompletedIds.push(slot.ixProfileId);
+    } else {
+      nextActive.push(slot);
+    }
+  }
+
+  const nextCompleted =
+    newlyCompletedIds.length > 0
+      ? [...state.completedIds, ...newlyCompletedIds]
+      : state.completedIds;
+
+  const updated: BatchQueueState = {
+    ...state,
+    activeSlots: nextActive,
+    completedIds: nextCompleted,
+  };
+
+  return {
+    nextState: finalizeIfDone(updated, now),
+    newlyCompletedIds,
+  };
+}
+
+export function computeAvailableLaunchSlots(state: BatchQueueState): number {
+  if (state.status !== 'running') return 0;
+  return Math.max(
+    0,
+    state.maxConcurrent - state.activeSlots.length - state.launchingIds.length,
+  );
+}
+
+export function dequeueNextBatchItem(
+  state: BatchQueueState,
+): { nextState: BatchQueueState; item: BatchProfileRef | null } {
+  if (computeAvailableLaunchSlots(state) <= 0 || state.queue.length === 0) {
+    return { nextState: state, item: null };
+  }
+  const [item, ...rest] = state.queue;
+  const ixId = String(item.ix_profile_id);
+  const nextState: BatchQueueState = {
+    ...state,
+    queue: rest,
+    launchingIds: state.launchingIds.includes(ixId)
+      ? state.launchingIds
+      : [...state.launchingIds, ixId],
+  };
+  return { nextState, item };
+}
+
+export function markBatchLaunchSuccess(
+  state: BatchQueueState,
+  item: BatchProfileRef,
+  now = Date.now(),
+): BatchQueueState {
+  const ixId = String(item.ix_profile_id);
+  const remainingLaunching = state.launchingIds.filter((id) => id !== ixId);
+  const alreadyActive = state.activeSlots.some((s) => s.ixProfileId === ixId);
+  const nextActive = alreadyActive
+    ? state.activeSlots
+    : [
+        ...state.activeSlots,
+        {
+          id: item.id,
+          ixProfileId: ixId,
+          profileName: item.profile_name,
+          launchedAt: now,
+          sawOpened: false,
+          preOpened: false,
+        },
+      ];
+  return {
+    ...state,
+    launchingIds: remainingLaunching,
+    activeSlots: nextActive,
+  };
+}
+
+export function markBatchLaunchFailed(
+  state: BatchQueueState,
+  item: BatchProfileRef,
+  error: string,
+  now = Date.now(),
+): BatchQueueState {
+  const ixId = String(item.ix_profile_id);
+  const updated: BatchQueueState = {
+    ...state,
+    launchingIds: state.launchingIds.filter((id) => id !== ixId),
+    failedProfiles: [
+      ...state.failedProfiles,
+      { ixProfileId: ixId, profileName: item.profile_name, error },
+    ],
+  };
+  return finalizeIfDone(updated, now);
+}
+
+export function stopBatchQueueState(
+  state: BatchQueueState,
+  now = Date.now(),
+): BatchQueueState {
+  if (state.status !== 'running') return state;
+  return {
+    ...state,
+    status: 'stopped',
+    queue: [],
+    finishedAt: now,
+  };
+}

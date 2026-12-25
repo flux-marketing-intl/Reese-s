@@ -271,6 +271,20 @@ export interface LaunchHistoryEntry {
   by: string | null;
 }
 
+export interface BrowserProfileRunStats {
+  runId?: string | null;
+  accountArea?: string | null;
+  scanned?: number;
+  matched?: number;
+  excluded?: number;
+  notMatching?: number;
+  duplicate?: number;
+  sent?: number;
+  pending?: number;
+  failed?: number;
+  areasPending?: number;
+}
+
 export interface BrowserProfile {
   id: string;
   profile_name: string;
@@ -280,6 +294,8 @@ export interface BrowserProfile {
   latitude: number | null;
   longitude: number | null;
   last_launched_at: string | null;
+  last_completed_at?: string | null;
+  last_run_stats?: BrowserProfileRunStats | null;
   launched_by_name: string | null;
   launched_by_email: string | null;
   launch_history: LaunchHistoryEntry[];

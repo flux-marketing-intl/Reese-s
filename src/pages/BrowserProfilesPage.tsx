@@ -20,14 +20,15 @@ import { formatDateTime } from '../lib/format';
 import {
   downloadIxBrowserBridgeZip,
   fetchIxBrowserProfiles,
-  fetchOpenedIxProfileIds,
   launchIxBrowserProfile,
   stopIxBrowserProfile,
 } from '../lib/ixbrowser';
+import { recordBrowserProfileLaunch } from '../lib/profileLaunch';
 import { geocodeUsArea } from '../lib/geocode';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useProfileBatch } from '../contexts/ProfileBatchContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
 import { ColumnVisibilityMenu } from '../components/grid/ColumnVisibilityMenu';
@@ -43,7 +44,7 @@ import {
   NoteProfileDialog,
   ProfileFormDialog,
 } from '../components/profiles/ProfileDialogs';
-import type { BrowserProfile, LaunchHistoryEntry, ProfilePriority } from '../types/database';
+import type { BrowserProfile, ProfilePriority } from '../types/database';
 
 type ProfileView =
   | 'all'
@@ -62,6 +63,7 @@ const COLUMN_OPTIONS = [
   { id: 'geo', label: 'Geo' },
   { id: 'created_at', label: 'Added Date' },
   { id: 'last_launched_at', label: 'Last Launched' },
+  { id: 'last_completed_at', label: 'Last Completed' },
   { id: 'profile_priority', label: 'Priority' },
   { id: 'is_active', label: 'Status' },
   { id: 'notes', label: 'Notes' },
@@ -82,6 +84,16 @@ export function BrowserProfilesPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const {
+    batchState,
+    openedProfileIds,
+    refreshOpenedProfiles,
+    markProfilePendingOpen,
+    clearProfilePendingOpen,
+    startBatchProfiles,
+    stopBatchQueue,
+    dismissBatchBanner,
+  } = useProfileBatch();
 
   const [profileView, setProfileView] = useState<ProfileView>('all');
   const [searchInput, setSearchInput] = useState('');
@@ -101,9 +113,7 @@ export function BrowserProfilesPage() {
   const [howToOpen, setHowToOpen] = useState(false);
   const [downloadingBridge, setDownloadingBridge] = useState(false);
   const [syncingIx, setSyncingIx] = useState(false);
-  const [openedProfileIds, setOpenedProfileIds] = useState<Set<string>>(() => new Set());
   const [stoppingProfileId, setStoppingProfileId] = useState<string | null>(null);
-  const pendingOpenUntilRef = useRef<Map<string, number>>(new Map());
   const [deleteTarget, setDeleteTarget] = useState<
     { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
   >(null);
@@ -150,23 +160,6 @@ export function BrowserProfilesPage() {
       return (data ?? []) as BrowserProfile[];
     },
   });
-
-  useEffect(() => {
-    const channel = supabase
-      .channel('browser-profiles-realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'browser_profiles' },
-        () => {
-          void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-  }, [queryClient]);
 
   const allProfiles = profilesQuery.data ?? [];
 
@@ -232,6 +225,12 @@ export function BrowserProfilesPage() {
         // Tie-breaker: newest added first
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       }
+      if (col === 'last_completed_at') {
+        const ta = a.last_completed_at ? new Date(a.last_completed_at).getTime() : 0;
+        const tb = b.last_completed_at ? new Date(b.last_completed_at).getTime() : 0;
+        if (ta !== tb) return (ta - tb) * dir;
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
       if (col === 'is_active') {
         const statusDiff = (Number(a.is_active) - Number(b.is_active)) * dir;
         if (statusDiff !== 0) return statusDiff;
@@ -256,42 +255,6 @@ export function BrowserProfilesPage() {
     });
   }, [addedDateFilter, allProfiles, profileView, searchInput, sorting, todayKey]);
 
-  const refreshOpenedProfiles = useCallback(async () => {
-    const res = await fetchOpenedIxProfileIds();
-    if (!res.ok) return;
-    const now = Date.now();
-    const merged = new Set(res.ids);
-    for (const [id, until] of pendingOpenUntilRef.current.entries()) {
-      if (until > now) {
-        merged.add(id);
-      } else {
-        pendingOpenUntilRef.current.delete(id);
-      }
-    }
-    setOpenedProfileIds(merged);
-  }, []);
-
-  useEffect(() => {
-    void refreshOpenedProfiles();
-    const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshOpenedProfiles();
-      }
-    };
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshOpenedProfiles();
-      }
-    }, 5000);
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
-    };
-  }, [refreshOpenedProfiles]);
-
   const handleLaunch = useCallback(
     async (p: BrowserProfile) => {
       if (!p.is_active) {
@@ -300,44 +263,17 @@ export function BrowserProfilesPage() {
       }
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
-        const ixId = String(p.ix_profile_id);
-        pendingOpenUntilRef.current.set(ixId, Date.now() + 8000);
-        setOpenedProfileIds((prev) => {
-          const next = new Set(prev);
-          next.add(ixId);
-          return next;
-        });
+        markProfilePendingOpen(p.ix_profile_id, 8000);
         window.setTimeout(() => void refreshOpenedProfiles(), 1800);
         const who = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
-        const nowIso = new Date().toISOString();
-        const prevHistory = Array.isArray(p.launch_history) ? p.launch_history : [];
-        const nextHistory: LaunchHistoryEntry[] = [{ at: nowIso, by: who }, ...prevHistory].slice(
-          0,
-          100,
+        const recorded = await recordBrowserProfileLaunch(
+          p,
+          who,
+          profile?.email ?? user?.email ?? null,
         );
 
-        await supabase
-          .from('browser_profiles')
-          .update({
-            last_launched_at: nowIso,
-            launched_by_name: who,
-            launched_by_email: profile?.email ?? user?.email ?? null,
-            launch_history: nextHistory,
-          })
-          .eq('id', p.id);
-
         queryClient.setQueryData<BrowserProfile[]>(['browser_profiles_list'], (old) =>
-          old?.map((item) =>
-            item.id === p.id
-              ? {
-                  ...item,
-                  last_launched_at: nowIso,
-                  launched_by_name: who,
-                  launched_by_email: profile?.email ?? user?.email ?? null,
-                  launch_history: nextHistory,
-                }
-              : item,
-          ),
+          old?.map((item) => (item.id === p.id ? { ...item, ...recorded } : item)),
         );
 
         toast(`Launch sent for ${p.profile_name}`);
@@ -347,7 +283,15 @@ export function BrowserProfilesPage() {
         toast(err instanceof Error ? err.message : 'Failed to launch ixBrowser profile', 'error');
       }
     },
-    [profile?.email, profile?.full_name, queryClient, refreshOpenedProfiles, toast, user?.email],
+    [
+      markProfilePendingOpen,
+      profile?.email,
+      profile?.full_name,
+      queryClient,
+      refreshOpenedProfiles,
+      toast,
+      user?.email,
+    ],
   );
 
   const handleStop = useCallback(
@@ -356,13 +300,7 @@ export function BrowserProfilesPage() {
       setStoppingProfileId(p.id);
       try {
         await stopIxBrowserProfile(p.ix_profile_id);
-        const ixId = String(p.ix_profile_id);
-        pendingOpenUntilRef.current.delete(ixId);
-        setOpenedProfileIds((prev) => {
-          const next = new Set(prev);
-          next.delete(ixId);
-          return next;
-        });
+        clearProfilePendingOpen(p.ix_profile_id);
         toast(`Closed ${p.profile_name}`);
         window.setTimeout(() => void refreshOpenedProfiles(), 500);
       } catch (err) {
@@ -372,7 +310,7 @@ export function BrowserProfilesPage() {
         setStoppingProfileId(null);
       }
     },
-    [refreshOpenedProfiles, stoppingProfileId, toast],
+    [clearProfilePendingOpen, refreshOpenedProfiles, stoppingProfileId, toast],
   );
 
   const handleToggleActive = useCallback(
@@ -767,6 +705,41 @@ export function BrowserProfilesPage() {
         },
       },
       {
+        id: 'last_completed_at',
+        accessorKey: 'last_completed_at',
+        header: 'Last Completed',
+        size: 205,
+        cell: ({ row }) => {
+          const p = row.original;
+          if (!p.last_completed_at) {
+            return <span className="text-[12px] text-[var(--muted)]">—</span>;
+          }
+          const recent = Date.now() - new Date(p.last_completed_at).getTime() < 30 * 60 * 1000;
+          const stats = p.last_run_stats;
+          const summaryBits =
+            stats && typeof stats.matched === 'number'
+              ? `${stats.matched} matched${typeof stats.sent === 'number' ? `, ${stats.sent} sent` : ''}`
+              : 'Done';
+          const tooltip = stats
+            ? `Done ${formatDateTime(p.last_completed_at)} · Scanned: ${stats.scanned ?? 0}, Matched: ${stats.matched ?? 0}, Sent: ${stats.sent ?? 0}, Duplicate: ${stats.duplicate ?? 0}, Excluded: ${stats.excluded ?? 0}, Failed: ${stats.failed ?? 0}`
+            : `Completed ${formatDateTime(p.last_completed_at)}`;
+          return (
+            <div title={tooltip} className="flex items-center gap-1.5 min-w-0 max-w-full">
+              <span
+                aria-hidden="true"
+                className="inline-block h-[6px] w-[6px] rounded-full shrink-0"
+                style={{
+                  backgroundColor: recent ? 'var(--status-olive)' : 'var(--status-stone)',
+                }}
+              />
+              <span className="font-mono-tabular text-[11.5px] text-[var(--text)] truncate">
+                {summaryBits} · {formatDateTime(p.last_completed_at)}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
         id: 'profile_priority',
         accessorKey: 'profile_priority',
         header: 'Priority',
@@ -912,6 +885,19 @@ export function BrowserProfilesPage() {
   );
 
   const selectedArray = Array.from(selectedIds).map(String);
+  const selectedProfiles = useMemo(
+    () => filtered.filter((p) => selectedIds.has(p.id)),
+    [filtered, selectedIds],
+  );
+
+  const handleOpenSelectedProfiles = useCallback(async () => {
+    const targets = selectedProfiles.length > 0
+      ? selectedProfiles
+      : allProfiles.filter((p) => selectedIds.has(p.id));
+    if (targets.length === 0) return;
+    setSelectedIds(new Set());
+    await startBatchProfiles(targets);
+  }, [allProfiles, selectedIds, selectedProfiles, startBatchProfiles]);
 
   return (
     <div className="flex flex-1 flex-col min-h-0 overflow-hidden">
@@ -992,20 +978,42 @@ export function BrowserProfilesPage() {
       {/* Toolbar (hidden inside Performance tab which has its own range controls) */}
       {profileView !== 'performance' && (
         <div className="shrink-0 px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg)]">
-          {selectedArray.length > 0 && isAdmin ? (
-            <div className="flex items-center gap-2 w-full justify-between rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-selected)] px-3.5 py-2">
-              <div className="flex items-center gap-2">
+          {selectedArray.length > 0 && profileView !== 'groups' ? (
+            <div className="flex flex-wrap items-center gap-2 w-full justify-between rounded-xl border border-[var(--accent)]/25 bg-[var(--surface-selected)] px-3.5 py-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-tabular text-[12.5px] font-semibold text-[var(--accent)]">
                   {selectedArray.length} selected
                 </span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void handleOpenSelectedProfiles()}
+                  title="Maintains up to 5 open profiles concurrently; opens the next as M&M's finishes and closes each window"
+                >
+                  <Rocket size={13} strokeWidth={1.5} />
+                  <span>
+                    {batchState.status === 'running'
+                      ? `Queue +${selectedArray.length}`
+                      : selectedArray.length > 5
+                        ? `Open ${selectedArray.length} Profiles (5 at a time)`
+                        : `Open ${selectedArray.length === 1 ? 'Profile' : `${selectedArray.length} Profiles`}`}
+                  </span>
+                </Button>
                 <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
                   Clear
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => void handleDeleteSelected()}>
-                  <Trash2 size={13} strokeWidth={1.75} />
-                  <span>Delete {selectedArray.length}</span>
-                </Button>
+                {isAdmin && (
+                  <Button size="sm" variant="danger" onClick={() => void handleDeleteSelected()}>
+                    <Trash2 size={13} strokeWidth={1.75} />
+                    <span>Delete {selectedArray.length}</span>
+                  </Button>
+                )}
               </div>
+              {batchState.status === 'running' && (
+                <span className="font-mono-tabular text-[12px] text-[var(--muted)]">
+                  {`${batchState.activeSlots.length}/${batchState.maxConcurrent} open · ${batchState.queue.length} queued`}
+                </span>
+              )}
             </div>
           ) : (
             <>
@@ -1124,6 +1132,45 @@ export function BrowserProfilesPage() {
         </div>
       )}
 
+      {/* Rolling 5-concurrent batch runner banner */}
+      {profileView !== 'performance' && batchState.status !== 'idle' && (
+        <div className="shrink-0 px-4 md:px-6 pb-2 bg-[var(--bg)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className="h-[7px] w-[7px] rounded-full shrink-0"
+                style={{
+                  backgroundColor:
+                    batchState.status === 'running' || batchState.status === 'completed'
+                      ? 'var(--status-olive)'
+                      : 'var(--status-stone)',
+                }}
+              />
+              <span className="font-mono-tabular text-[12px] text-[var(--text)] truncate">
+                {batchState.status === 'running'
+                  ? `Batch running (max ${batchState.maxConcurrent} open) · ${batchState.activeSlots.length + batchState.launchingIds.length}/${batchState.maxConcurrent} active · ${batchState.queue.length} queued · ${batchState.completedIds.length} done${batchState.failedProfiles.length > 0 ? ` · ${batchState.failedProfiles.length} failed` : ''}`
+                  : batchState.status === 'completed'
+                    ? `Batch finished · ${batchState.completedIds.length} completed${batchState.failedProfiles.length > 0 ? ` · ${batchState.failedProfiles.length} failed` : ''}`
+                    : `Batch stopped · ${batchState.activeSlots.length} still open · ${batchState.completedIds.length} done${batchState.failedProfiles.length > 0 ? ` · ${batchState.failedProfiles.length} failed` : ''}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {batchState.status === 'running' ? (
+                <Button size="sm" variant="secondary" onClick={stopBatchQueue}>
+                  <Square size={11} strokeWidth={1.75} />
+                  <span>Stop Queue</span>
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={dismissBatchBanner}>
+                  <span>Dismiss</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       {profileView === 'performance' ? (
         <ProfilePerformanceTab todayKey={todayKey} />
@@ -1148,7 +1195,7 @@ export function BrowserProfilesPage() {
           onColumnOrderChange={setColumnOrder}
           columnSizing={columnSizing}
           onColumnSizingChange={setColumnSizing}
-          enableSelection={isAdmin}
+          enableSelection={true}
           selectedIds={selectedIds}
           onSelectedIdsChange={setSelectedIds}
           activeRowId={activeRowId}

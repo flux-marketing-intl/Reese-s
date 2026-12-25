@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { ChatProvider } from '../contexts/ChatContext';
+import { ProfileBatchProvider } from '../contexts/ProfileBatchContext';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
@@ -63,28 +64,30 @@ export function AppShell() {
 
   return (
     <ChatProvider>
-      <div className="flex h-full w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggleCollapsed={toggleSidebar}
-          mobileOpen={mobileMenuOpen}
-          onMobileOpenChange={setMobileMenuOpen}
-        />
-        <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
-          <TopBar
-            onOpenCommandPalette={() => setCmdOpen(true)}
-            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+      <ProfileBatchProvider>
+        <div className="flex h-full w-full overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+          <Sidebar
+            collapsed={sidebarCollapsed}
+            onToggleCollapsed={toggleSidebar}
+            mobileOpen={mobileMenuOpen}
+            onMobileOpenChange={setMobileMenuOpen}
           />
-          <main className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-[var(--bg)]">
-            <Outlet />
-          </main>
+          <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
+            <TopBar
+              onOpenCommandPalette={() => setCmdOpen(true)}
+              onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            />
+            <main className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-[var(--bg)]">
+              <Outlet />
+            </main>
+          </div>
+          {cmdOpen && (
+            <Suspense fallback={null}>
+              <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
+            </Suspense>
+          )}
         </div>
-        {cmdOpen && (
-          <Suspense fallback={null}>
-            <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} />
-          </Suspense>
-        )}
-      </div>
+      </ProfileBatchProvider>
     </ChatProvider>
   );
 }

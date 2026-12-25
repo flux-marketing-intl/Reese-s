@@ -44,6 +44,32 @@ function parseIsoOrNull(val: unknown): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function toFiniteCount(val: unknown): number {
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
+function sanitizeRunStats(raw: unknown, accountArea: string, runId: string): Record<string, unknown> {
+  const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    runId: runId || null,
+    accountArea: accountArea || null,
+    scanned: toFiniteCount(s.scanned),
+    matched: toFiniteCount(s.matched),
+    excluded: toFiniteCount(s.excluded),
+    notMatching: toFiniteCount(s.notMatching),
+    duplicate: toFiniteCount(s.duplicate),
+    sent: toFiniteCount(s.sent),
+    pending: toFiniteCount(s.pending),
+    failed: toFiniteCount(s.failed),
+    areasPending: toFiniteCount(s.areasPending),
+  };
+}
+
 function normalizeImageList(val: unknown): string[] {
   if (!Array.isArray(val)) return [];
   const seen = new Set<string>();
@@ -151,6 +177,100 @@ Deno.serve(async (req: Request) => {
     (payload as Record<string, unknown>).test === true
   ) {
     return json({ ok: true, test: true, message: 'Test connection succeeded (not stored)' });
+  }
+
+  // Handle M&M's extension run-completion signal so Reese's tracks finished runs and resolves profile IDs
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    String((payload as Record<string, unknown>).event ?? '').trim() === 'run_completed'
+  ) {
+    const body = payload as Record<string, unknown>;
+    const ixProfileIdInput = String(body.profileId ?? body.ixProfileId ?? '').trim();
+    const profileNameInput = String(body.profileName ?? body.accountUsed ?? '').trim();
+    const accountAreaInput = String(body.accountArea ?? '').trim();
+    const runIdInput = String(body.runId ?? '').trim();
+    const completedAt = parseIsoOrNull(body.completedAt) ?? new Date().toISOString();
+
+    if (!ixProfileIdInput && !profileNameInput) {
+      return json({ error: 'profileId or profileName is required for run_completed' }, 400);
+    }
+
+    let matchedProfile: { id: string; ix_profile_id: string; profile_name: string } | null = null;
+    if (ixProfileIdInput) {
+      const { data: byId } = await adminClient
+        .from('browser_profiles')
+        .select('id, ix_profile_id, profile_name')
+        .eq('ix_profile_id', ixProfileIdInput)
+        .maybeSingle();
+      if (byId) matchedProfile = byId;
+    }
+
+    if (!matchedProfile && profileNameInput) {
+      const { data: candidates } = await adminClient
+        .from('browser_profiles')
+        .select('id, ix_profile_id, profile_name, is_active, last_launched_at')
+        .ilike('profile_name', escapeLikePattern(profileNameInput))
+        .order('is_active', { ascending: false })
+        .order('last_launched_at', { ascending: false, nullsFirst: false })
+        .limit(10);
+
+      const targetLower = profileNameInput.toLowerCase();
+      const exact = (candidates ?? []).find(
+        (row) => String(row.profile_name ?? '').trim().toLowerCase() === targetLower,
+      );
+      if (exact) {
+        matchedProfile = {
+          id: exact.id,
+          ix_profile_id: exact.ix_profile_id,
+          profile_name: exact.profile_name,
+        };
+      }
+    }
+
+    const sanitizedStats = sanitizeRunStats(body.stats, accountAreaInput, runIdInput);
+
+    if (matchedProfile) {
+      const { error: updErr } = await adminClient
+        .from('browser_profiles')
+        .update({
+          last_completed_at: completedAt,
+          last_run_stats: sanitizedStats,
+        })
+        .eq('id', matchedProfile.id);
+
+      if (updErr) {
+        return json({ error: updErr.message }, 500);
+      }
+
+      try {
+        await adminClient.from('activity_log').insert({
+          actor_name: matchedProfile.profile_name || profileNameInput || 'Extension',
+          action: 'profile_run_completed',
+          entity_type: 'browser_profile',
+          entity_id: String(matchedProfile.id),
+          details: {
+            profile_name: matchedProfile.profile_name,
+            ix_profile_id: matchedProfile.ix_profile_id,
+            completed_at: completedAt,
+            stats: sanitizedStats,
+          },
+        });
+      } catch {
+        // Non-blocking audit log insert
+      }
+    }
+
+    return json({
+      ok: true,
+      event: 'run_completed',
+      matched: Boolean(matchedProfile),
+      profileId: matchedProfile?.id ?? null,
+      ixProfileId: matchedProfile?.ix_profile_id ?? (ixProfileIdInput || null),
+      profileName: matchedProfile?.profile_name ?? profileNameInput,
+      completedAt,
+    });
   }
 
   const rawItems: Record<string, unknown>[] = Array.isArray(payload)
