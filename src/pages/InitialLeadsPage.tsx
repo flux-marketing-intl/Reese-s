@@ -41,7 +41,7 @@ import {
 
 const PAGE_SIZE = 200;
 
-type StatusFilter = 'All' | LeadStatus;
+type StatusFilter = 'All' | 'Needs Review' | LeadStatus;
 type LeadDateFilter = 'all' | 'today' | 'yesterday' | { start: string; end: string };
 const DATE_PRESETS = [
   { value: 'all', label: 'All dates' },
@@ -65,7 +65,8 @@ function leadDateBounds(filter: LeadDateFilter) {
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
-const STATUS_TABS: StatusFilter[] = ['All', ...LEAD_STATUSES];
+const STATUS_TABS: StatusFilter[] = ['All', 'Needs Review', ...LEAD_STATUSES];
+const ACTIVE_REVIEW_RELATION = 'current_initial_lead_review!inner(lead_id)';
 
 const COLUMN_OPTIONS = [
   { id: 'cust_name', label: 'Cust Name' },
@@ -203,13 +204,15 @@ export function InitialLeadsPage() {
 
   const leadsQuery = useQuery<{ rows: InitialLead[]; total: number | null }>({
     queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting, dateBounds],
-    placeholderData: keepPreviousData,
+    placeholderData: statusFilter === 'Needs Review' ? undefined : keepPreviousData,
     queryFn: async () => {
-      let query = supabase
-        .from('initial_leads')
-        .select('*, raw_posts(post_images)', needsExactCount ? { count: 'exact' } : undefined);
+      const leads = supabase.from('initial_leads');
+      const options = needsExactCount ? { count: 'exact' as const } : undefined;
+      let query = statusFilter === 'Needs Review'
+        ? leads.select(`*, raw_posts(post_images), ${ACTIVE_REVIEW_RELATION}`, options)
+        : leads.select('*, raw_posts(post_images)', options);
 
-      if (statusFilter !== 'All') {
+      if (statusFilter !== 'All' && statusFilter !== 'Needs Review') {
         query = query.eq('lead_status', statusFilter);
       }
 
@@ -285,15 +288,14 @@ export function InitialLeadsPage() {
     queryKey: ['lead_chat_review', drawerLead?.id],
     enabled: Boolean(drawerLead?.id),
     queryFn: async () => {
-      if (!drawerLead) return null;
-      const { data, error } = await supabase.from('lead_chat_assessments')
-        .select('review_required, status_history_id').eq('lead_id', drawerLead.id).maybeSingle();
+      if (!drawerLead) return false;
+      const { data, error } = await supabase.from('initial_leads')
+        .select(ACTIVE_REVIEW_RELATION).eq('id', drawerLead.id).maybeSingle();
       if (error) throw error;
-      return data;
+      return Boolean(data);
     },
   });
-  const chatNeedsReview = chatReviewQuery.data?.review_required === true &&
-    chatReviewQuery.data.status_history_id === historyQuery.data?.[0]?.id;
+  const chatNeedsReview = chatReviewQuery.data === true;
 
   useEffect(() => {
     const channel = supabase
@@ -311,10 +313,13 @@ export function InitialLeadsPage() {
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
+          void queryClient.invalidateQueries({ queryKey: ['lead_chat_review'] });
         },
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'lead_chat_assessments' }, () => {
         void queryClient.invalidateQueries({ queryKey: ['lead_chat_review'] });
+        void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
+        void queryClient.invalidateQueries({ queryKey: ['initial_leads_list', 'Needs Review'] });
       })
       .subscribe();
 
@@ -512,7 +517,7 @@ export function InitialLeadsPage() {
           (typeof start !== 'string' || createdAt >= Date.parse(start)) &&
           (typeof end !== 'string' || createdAt < Date.parse(end)),
       });
-      const prevLists = queryClient.getQueriesData<{ rows: InitialLead[]; total: number }>({
+      const prevLists = queryClient.getQueriesData<{ rows: InitialLead[]; total: number | null }>({
         queryKey: ['initial_leads_list'],
       });
 
@@ -527,16 +532,16 @@ export function InitialLeadsPage() {
       }
 
       // Optimistic list update
-      queryClient.setQueriesData<{ rows: InitialLead[]; total: number }>(
-        { queryKey: ['initial_leads_list'] },
-        (old) => {
-          if (!old) return old;
-          const updated = old.rows
-            .map((r) => (r.id === lead.id ? { ...r, lead_status: nextStatus } : r))
-            .filter((r) => statusFilter === 'All' || r.lead_status === statusFilter);
-          return { ...old, rows: updated };
-        },
-      );
+      for (const [key, list] of prevLists) {
+        if (!list?.rows.some((row) => row.id === lead.id)) continue;
+        const tab = key[1];
+        const staysInTab = tab === 'All' || tab === nextStatus;
+        const rows = staysInTab
+          ? list.rows.map((row) => (row.id === lead.id ? { ...row, lead_status: nextStatus } : row))
+          : list.rows.filter((row) => row.id !== lead.id);
+        const total = staysInTab || list.total === null ? list.total : Math.max(0, list.total - 1);
+        queryClient.setQueryData(key, { ...list, rows, total });
+      }
 
       if (drawerLead?.id === lead.id) {
         setDrawerLead({ ...drawerLead, lead_status: nextStatus });
@@ -558,8 +563,9 @@ export function InitialLeadsPage() {
       void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
       void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
       void queryClient.invalidateQueries({ queryKey: ['lead_status_history', lead.id] });
+      void queryClient.invalidateQueries({ queryKey: ['lead_chat_review', lead.id] });
     },
-    [drawerLead, queryClient, statusFilter, toast],
+    [drawerLead, queryClient, toast],
   );
 
   const handleSaveFirstMessage = useCallback(
