@@ -661,6 +661,7 @@ function AiSettingsSection() {
         void queryClient.invalidateQueries({ queryKey: ['activity_log_list'] });
         void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
         void queryClient.invalidateQueries({ queryKey: ['raw_posts_pending_count'] });
+        void queryClient.invalidateQueries({ queryKey: ['raw_posts_summary'] });
       }, delay);
     }
   };

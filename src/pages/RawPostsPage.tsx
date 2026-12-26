@@ -179,6 +179,12 @@ export function RawPostsPage() {
     resetPage();
   }, [activeSection, resetPage]);
 
+  const needsExactCount = Boolean(
+    statusFilter || areaFilter || keywordFilter || accountFilter || dateFrom || dateTo || debouncedSearch,
+  );
+  const isIntake = activeSection === 'All Posts';
+  const useSummaryPendingCount = isIntake && !needsExactCount;
+
   // Summary counts RPC
   const tz = useMemo(() => getViewerTimeZone(), []);
   const summaryQuery = useQuery<RawPostSummary>({
@@ -190,8 +196,10 @@ export function RawPostsPage() {
     },
   });
 
-  // Live filtered pending AI check count RPC
+  // Unfiltered intake gets the same count in the summary response.
+  const summaryPendingCount = summaryQuery.data?.pending_ai;
   const pendingCountQuery = useQuery<number>({
+    enabled: isIntake && (!useSummaryPendingCount || (!summaryQuery.isPending && summaryPendingCount === undefined)),
     queryKey: [
       'raw_posts_pending_count',
       activeSection,
@@ -219,13 +227,15 @@ export function RawPostsPage() {
     },
   });
 
+  const pendingCount = isIntake ? (useSummaryPendingCount ? summaryPendingCount ?? pendingCountQuery.data : pendingCountQuery.data) : 0;
+
   // Server-side Auto AI status RPC
   const autoStatusQuery = useQuery<AiAutoStatus>({
     queryKey: ['ai_auto_status'],
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_ai_auto_status');
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_ai_auto_status').abortSignal(signal);
       if (error) throw error;
       return data as AiAutoStatus;
     },
@@ -240,8 +250,8 @@ export function RawPostsPage() {
     queryKey: ['raw_posts_filter_options'],
     enabled: filterOptionsRequested,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_raw_post_filter_options');
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_raw_post_filter_options').abortSignal(signal);
       if (error) throw error;
       return (data ?? { areas: [], keywords: [], accounts: [] }) as {
         areas: string[];
@@ -250,10 +260,6 @@ export function RawPostsPage() {
       };
     },
   });
-
-  const needsExactCount = Boolean(
-    statusFilter || areaFilter || keywordFilter || accountFilter || dateFrom || dateTo || debouncedSearch,
-  );
 
   const postsQuery = useRawPostList({
     activeSection,
@@ -335,14 +341,14 @@ export function RawPostsPage() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'raw_posts' },
-        () => {
+        (payload) => {
           const keys: Array<readonly unknown[]> = [
             ['raw_posts_summary'],
             ['raw_posts_list'],
             ['raw_posts_pending_count'],
-            ['ai_auto_status'],
           ];
-          if (drawerPostIdRef.current !== null) {
+          const changedPost = payload.eventType === 'DELETE' ? payload.old : payload.new;
+          if (drawerPostIdRef.current !== null && changedPost.id === drawerPostIdRef.current) {
             keys.push(['raw_post_section_history', drawerPostIdRef.current]);
           }
           throttledInvalidate(keys);
@@ -360,7 +366,7 @@ export function RawPostsPage() {
             action === 'ai_classification_run' ||
             action === 'ai_settings_updated'
           ) {
-            throttledInvalidate([['ai_auto_status'], ['raw_posts_pending_count']]);
+            throttledInvalidate([['ai_auto_status'], ['raw_posts_pending_count'], ['raw_posts_summary']]);
           }
         },
       )
@@ -557,7 +563,7 @@ export function RawPostsPage() {
       body = { postIds: ids };
       setCheckingLabel(`Checking ${ids.length}…`);
     } else {
-      const batchTarget = Math.min(pendingCountQuery.data ?? 50, 50) || 50;
+      const batchTarget = Math.min(pendingCount ?? 50, 50) || 50;
       setCheckingLabel(`Checking ${batchTarget}…`);
       body = {
         mode: 'next_pending',
@@ -1200,7 +1206,6 @@ export function RawPostsPage() {
   ].filter(Boolean).length;
 
   const summary = summaryQuery.data;
-  const pendingCount = pendingCountQuery.data;
   const autoStatus = autoStatusQuery.data;
   const rows = postsQuery.data?.rows ?? [];
   const knownTotal = needsExactCount

@@ -80,8 +80,16 @@ export function useChatRealtime() {
   useEffect(() => {
     const channel = supabase
       .channel('chat-conversations-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_conversations' }, () => {
-        invalidate([['chat', 'summary'], ['chat', 'conversation'], ['technicians_list', true, true]]);
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_conversations' }, (event) => {
+        const phones = new Set(
+          [event.new, event.old]
+            .map((row) => (row as { phone_e164?: string }).phone_e164)
+            .filter((phone): phone is string => Boolean(phone)),
+        );
+        const chatKeys = phones.size
+          ? [...phones].flatMap((phone) => [['chat', 'summary', phone], ['chat', 'conversation', phone]])
+          : [['chat', 'summary'], ['chat', 'conversation']];
+        invalidate([...chatKeys, ['technicians_list', true, true]]);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_bridge_status' }, () => {
         invalidate([['chat', 'bridge']]);
@@ -235,7 +243,7 @@ export function useCancelQueuedMessage() {
   });
 }
 
-export function useMarkChatRead() {
+export function useMarkChatRead(phone: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (conversationId: string) => {
@@ -243,8 +251,8 @@ export function useMarkChatRead() {
       if (error) throw error;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chat', 'summary'] });
-      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation'] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'summary', phone] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', phone] });
     },
   });
 }

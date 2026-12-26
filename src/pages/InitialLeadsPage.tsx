@@ -21,6 +21,7 @@ import { formatDateTime, formatUsPhoneInput } from '../lib/format';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
+import { useThrottledInvalidate } from '../hooks/useThrottledInvalidate';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
 import { DetailDrawer } from '../components/grid/DetailDrawer';
 import { PaginationBar } from '../components/grid/PaginationBar';
@@ -87,6 +88,7 @@ export function InitialLeadsPage() {
   const { isAdmin } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const invalidateLiveQueries = useThrottledInvalidate(queryClient, 1000);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
@@ -181,11 +183,11 @@ export function InitialLeadsPage() {
 
   const countsQuery = useQuery<Record<StatusFilter, number>>({
     queryKey: ['initial_leads_status_counts', dateStart, dateEnd],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await supabase.rpc('get_initial_lead_status_counts', {
         p_start: dateStart,
         p_end: dateEnd,
-      });
+      }).abortSignal(signal);
       if (error) throw error;
       return data as Record<StatusFilter, number>;
     },
@@ -205,7 +207,7 @@ export function InitialLeadsPage() {
   const leadsQuery = useQuery<{ rows: InitialLead[]; total: number | null }>({
     queryKey: ['initial_leads_list', statusFilter, debouncedSearch, page, sorting, dateBounds],
     placeholderData: statusFilter === 'Needs Review' ? undefined : keepPreviousData,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const leads = supabase.from('initial_leads');
       const options = needsExactCount ? { count: 'exact' as const } : undefined;
       let query = statusFilter === 'Needs Review'
@@ -235,7 +237,7 @@ export function InitialLeadsPage() {
       const to = from + PAGE_SIZE - 1;
       query = query.range(from, to);
 
-      const { data, count, error } = await query;
+      const { data, count, error } = await query.abortSignal(signal);
       if (error) throw error;
       return {
         rows: (data ?? []) as InitialLead[],
@@ -309,24 +311,28 @@ export function InitialLeadsPage() {
               ? { ...current, lead_status: updatedLead.lead_status as LeadStatus }
               : current);
           }
-          void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
-          void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
-          void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
-          void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
-          void queryClient.invalidateQueries({ queryKey: ['lead_chat_review'] });
+          invalidateLiveQueries([
+            ['initial_leads_status_counts'],
+            ['initial_leads_list'],
+            ['lead_first_message'],
+            ['lead_status_history'],
+            ['lead_chat_review'],
+          ]);
         },
       )
       .on('postgres_changes', { event: '*', schema: 'public', table: 'lead_chat_assessments' }, () => {
-        void queryClient.invalidateQueries({ queryKey: ['lead_chat_review'] });
-        void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
-        void queryClient.invalidateQueries({ queryKey: ['initial_leads_list', 'Needs Review'] });
+        invalidateLiveQueries([
+          ['lead_chat_review'],
+          ['initial_leads_status_counts'],
+          ['initial_leads_list', 'Needs Review'],
+        ]);
       })
       .subscribe();
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [queryClient]);
+  }, [invalidateLiveQueries]);
 
   const drawerLeadId = drawerLead?.id;
   const firstMessageQuery = useQuery({

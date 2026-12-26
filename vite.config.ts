@@ -10,7 +10,8 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return;
           if (id.includes('@supabase')) return 'vendor-supabase';
-          if (id.includes('@tanstack')) return 'vendor-tanstack';
+          if (id.includes('@tanstack/react-query') || id.includes('@tanstack/query-core')) return 'vendor-query';
+          if (id.includes('@tanstack')) return 'vendor-grid';
           if (id.includes('@radix-ui')) return 'vendor-radix';
           if (id.includes('lucide-react')) return 'vendor-icons';
           if (id.includes('react-router') || id.includes('react-dom') || id.includes('/react/')) {

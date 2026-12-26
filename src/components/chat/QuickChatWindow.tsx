@@ -243,7 +243,7 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   const bridge = useChatBridgeStatus();
   const send = useSendChatMessage(chat.phone);
   const cancel = useCancelQueuedMessage();
-  const markRead = useMarkChatRead();
+  const markRead = useMarkChatRead(chat.phone);
 
   const [minimized, setMinimized] = useState(false);
   const [draft, setDraft] = useState('');

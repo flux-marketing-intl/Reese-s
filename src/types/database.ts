@@ -154,6 +154,7 @@ export interface DuplicateOriginalDetails {
 export interface RawPostSummary {
   total: number;
   captured_today: number;
+  pending_ai?: number;
   sections: Record<RawPostSection, number>;
   capture_days?: Array<{ date: string; count: number }>;
 }
