@@ -174,16 +174,22 @@ export function InitialLeadsPage() {
     };
   }, []);
 
+  const dateBounds = leadDateBounds(dateFilter);
+  const dateStart = dateBounds?.start ?? null;
+  const dateEnd = dateBounds?.end ?? null;
+
   const countsQuery = useQuery<Record<StatusFilter, number>>({
-    queryKey: ['initial_leads_status_counts'],
+    queryKey: ['initial_leads_status_counts', dateStart, dateEnd],
     queryFn: async () => {
-      const { data, error } = await supabase.rpc('get_initial_lead_status_counts');
+      const { data, error } = await supabase.rpc('get_initial_lead_status_counts', {
+        p_start: dateStart,
+        p_end: dateEnd,
+      });
       if (error) throw error;
       return data as Record<StatusFilter, number>;
     },
   });
 
-  const dateBounds = leadDateBounds(dateFilter);
   const dateLabel = typeof dateFilter === 'object'
     ? `${dateFilter.start} – ${dateFilter.end}`
     : DATE_PRESETS.find(({ value }) => value === dateFilter)?.label;
@@ -499,19 +505,24 @@ export function InitialLeadsPage() {
     async (lead: InitialLead, nextStatus: LeadStatus) => {
       if (lead.lead_status === nextStatus) return;
 
-      const prevCounts = queryClient.getQueryData<Record<StatusFilter, number>>([
-        'initial_leads_status_counts',
-      ]);
+      const createdAt = Date.parse(lead.created_at);
+      const prevCounts = queryClient.getQueriesData<Record<StatusFilter, number>>({
+        queryKey: ['initial_leads_status_counts'],
+        predicate: ({ queryKey: [, start, end] }) =>
+          (typeof start !== 'string' || createdAt >= Date.parse(start)) &&
+          (typeof end !== 'string' || createdAt < Date.parse(end)),
+      });
       const prevLists = queryClient.getQueriesData<{ rows: InitialLead[]; total: number }>({
         queryKey: ['initial_leads_list'],
       });
 
       // Optimistic counts update
-      if (prevCounts) {
-        queryClient.setQueryData<Record<StatusFilter, number>>(['initial_leads_status_counts'], {
-          ...prevCounts,
-          [lead.lead_status]: Math.max(0, (prevCounts[lead.lead_status] ?? 1) - 1),
-          [nextStatus]: (prevCounts[nextStatus] ?? 0) + 1,
+      for (const [key, counts] of prevCounts) {
+        if (!counts) continue;
+        queryClient.setQueryData<Record<StatusFilter, number>>(key, {
+          ...counts,
+          [lead.lead_status]: Math.max(0, (counts[lead.lead_status] ?? 1) - 1),
+          [nextStatus]: (counts[nextStatus] ?? 0) + 1,
         });
       }
 
@@ -537,7 +548,7 @@ export function InitialLeadsPage() {
         .eq('id', lead.id);
 
       if (error) {
-        if (prevCounts) queryClient.setQueryData(['initial_leads_status_counts'], prevCounts);
+        prevCounts.forEach(([key, counts]) => queryClient.setQueryData(key, counts));
         prevLists.forEach(([key, val]) => queryClient.setQueryData(key, val));
         toast(error.message, 'error');
         return;
