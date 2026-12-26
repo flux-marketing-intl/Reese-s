@@ -268,11 +268,26 @@ export function InitialLeadsPage() {
         .from('lead_status_history')
         .select('*')
         .eq('lead_id', drawerLead.id)
-        .order('changed_at', { ascending: false });
+        .order('changed_at', { ascending: false })
+        .order('id', { ascending: false });
       if (error) throw error;
       return (data ?? []) as LeadStatusHistory[];
     },
   });
+
+  const chatReviewQuery = useQuery({
+    queryKey: ['lead_chat_review', drawerLead?.id],
+    enabled: Boolean(drawerLead?.id),
+    queryFn: async () => {
+      if (!drawerLead) return null;
+      const { data, error } = await supabase.from('lead_chat_assessments')
+        .select('review_required, status_history_id').eq('lead_id', drawerLead.id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  const chatNeedsReview = chatReviewQuery.data?.review_required === true &&
+    chatReviewQuery.data.status_history_id === historyQuery.data?.[0]?.id;
 
   useEffect(() => {
     const channel = supabase
@@ -280,13 +295,21 @@ export function InitialLeadsPage() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'initial_leads' },
-        () => {
+        ({ new: updatedLead }) => {
+          if ('id' in updatedLead && 'lead_status' in updatedLead) {
+            setDrawerLead((current) => current && current.id === updatedLead.id
+              ? { ...current, lead_status: updatedLead.lead_status as LeadStatus }
+              : current);
+          }
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_status_counts'] });
           void queryClient.invalidateQueries({ queryKey: ['initial_leads_list'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_first_message'] });
           void queryClient.invalidateQueries({ queryKey: ['lead_status_history'] });
         },
       )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'lead_chat_assessments' }, () => {
+        void queryClient.invalidateQueries({ queryKey: ['lead_chat_review'] });
+      })
       .subscribe();
 
     return () => {
@@ -1312,6 +1335,11 @@ export function InitialLeadsPage() {
                       </option>
                     ))}
                   </select>
+                  {chatNeedsReview && (
+                    <p className="mt-1.5 text-[11.5px] text-[var(--status-ochre)]">
+                      Review customer reply in Quick Chat.
+                    </p>
+                  )}
                 </div>
               </div>
 

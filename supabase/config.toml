@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.draft-lead-first-messages]
 verify_jwt = false
+
+[functions.update-lead-chat-status]
+verify_jwt = false
