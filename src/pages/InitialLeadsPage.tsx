@@ -89,7 +89,7 @@ export function InitialLeadsPage() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
-  const [dateFilter, setDateFilter] = useState<LeadDateFilter>('all');
+  const [dateFilter, setDateFilter] = useState<LeadDateFilter>('today');
   const [dateFilterOpen, setDateFilterOpen] = useState(false);
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
