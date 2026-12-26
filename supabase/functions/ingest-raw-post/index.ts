@@ -156,7 +156,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const rateLimited = await enforceRateLimit(
-    adminClient,
+    { rpc: async (name, args) => await adminClient.rpc(name, args) },
     { bucket: 'ingest:global', maxRequests: 60, windowSeconds: 60 },
     corsHeaders,
   );
@@ -273,13 +273,15 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const rawItems: Record<string, unknown>[] = Array.isArray(payload)
+  const requestBody = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? payload as Record<string, unknown>
+    : null;
+  const batchVersion = requestBody?.batch_version === 1;
+  const rawItems: unknown[] = Array.isArray(payload)
     ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as Record<string, unknown>).posts)
-      ? ((payload as Record<string, unknown>).posts as Record<string, unknown>[])
-      : payload && typeof payload === 'object'
-        ? [payload as Record<string, unknown>]
-        : [];
+    : Array.isArray(requestBody?.posts)
+      ? requestBody.posts
+      : requestBody && !batchVersion ? [requestBody] : [];
 
   if (rawItems.length === 0) {
     return json({ error: 'No posts supplied' }, 400);
@@ -288,69 +290,91 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'Maximum 100 posts per request' }, 400);
   }
 
+  type PostResult = {
+    index: number;
+    status: 'inserted' | 'already_received' | 'invalid' | 'retry';
+    duplicate_detected: boolean;
+  };
+
   const keywords = Array.isArray(settingsRow.included_keywords) ? settingsRow.included_keywords : [];
   const nowIso = new Date().toISOString();
-
+  const indexes: number[] = [];
   const rows = [];
-  for (const item of rawItems) {
-    const postText = String(item.post_text ?? item.postText ?? '').trim();
-    const postLink = String(item.post_link ?? item.postLink ?? '').trim();
-    if (!postText || !postLink) {
-      return json({ error: 'Each post requires non-empty post_text and post_link' }, 400);
+  const results: PostResult[] = [];
+
+  for (const [index, raw] of rawItems.entries()) {
+    const item = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? raw as Record<string, unknown>
+      : null;
+    const postText = String(item?.post_text ?? item?.postText ?? '').trim();
+    const postLink = String(item?.post_link ?? item?.postLink ?? '').trim();
+    if (!item || !postText || !postLink) {
+      if (!batchVersion) {
+        return json({ error: 'Each post requires non-empty post_text and post_link' }, 400);
+      }
+      results.push({ index, status: 'invalid', duplicate_detected: false });
+      continue;
     }
 
     const rawKeyword = String(
       item.included_keyword ?? item.includedKeyword ?? item.matchedKeywords ?? '',
     ).trim();
-    const computedKeyword = rawKeyword || matchKeyword(postText, keywords);
 
+    indexes.push(index);
     rows.push({
       name: String(item.name ?? '').trim(),
       area: String(item.area ?? '').trim(),
       post_text: postText,
       post_link: postLink,
       post_images: normalizeImageList(item.post_images ?? item.postImages),
-      status: 'New',
-      section: 'All Posts',
       posted_at: parseIsoOrNull(item.posted_at ?? item.postedAt),
       captured_at: parseIsoOrNull(item.captured_at ?? item.capturedAt) ?? nowIso,
-      included_keyword: computedKeyword,
+      included_keyword: rawKeyword || matchKeyword(postText, keywords),
       account: String(item.account ?? item.accountUsed ?? '').trim(),
       account_area: String(item.account_area ?? item.accountArea ?? '').trim(),
     });
   }
 
-  let inserted = 0;
-  let flaggedDuplicates = 0;
-  let skippedRetries = 0;
-
-  // Process rows sequentially so the first occurrence in a batch becomes the original
-  // and subsequent canonical/detail matches see it in the BEFORE INSERT trigger.
-  for (const row of rows) {
-    const { data: ins, error: upsertErr } = await adminClient
-      .from('raw_posts')
-      .upsert(row, { onConflict: 'post_link', ignoreDuplicates: true })
-      .select('id, duplicate_detected');
-
-    if (upsertErr) {
-      return json({ error: upsertErr.message }, 500);
+  if (rows.length) {
+    const { data, error } = await adminClient.rpc('ingest_raw_post_batch', { p_posts: rows });
+    if (error) {
+      console.error('[ingest-raw-post] batch failed', { code: error.code, size: rows.length });
+      return json({ error: 'Could not store posts. Retry delivery.' }, 503);
+    }
+    if (!Array.isArray(data) || data.length !== rows.length) {
+      return json({ error: 'Could not confirm all post results. Retry delivery.' }, 503);
     }
 
-    if (ins && ins.length > 0) {
-      inserted++;
-      if (ins[0].duplicate_detected) {
-        flaggedDuplicates++;
+    const seen = new Set<number>();
+    for (const item of data) {
+      const index = indexes[item?.item_index];
+      const status = item?.status;
+      if (!Number.isInteger(item?.item_index) || index === undefined || seen.has(index) ||
+        !['inserted', 'already_received', 'invalid', 'retry'].includes(status) ||
+        typeof item?.duplicate_detected !== 'boolean') {
+        return json({ error: 'Could not confirm all post results. Retry delivery.' }, 503);
       }
-    } else {
-      skippedRetries++;
+      seen.add(index);
+      results.push({ index, status, duplicate_detected: item.duplicate_detected });
     }
   }
 
+  if (!batchVersion) {
+    if (results.some((result) => result.status === 'retry')) {
+      return json({ error: 'Could not store all posts. Retry delivery.' }, 503);
+    }
+    if (results.some((result) => result.status === 'invalid')) {
+      return json({ error: 'A post contains invalid data' }, 400);
+    }
+  }
+
+  const inserted = results.filter((result) => result.status === 'inserted');
   return json({
     ok: true,
-    received: rows.length,
-    inserted,
-    flagged_duplicates: flaggedDuplicates,
-    skipped_retries: skippedRetries,
+    received: rawItems.length,
+    inserted: inserted.length,
+    flagged_duplicates: inserted.filter((result) => result.duplicate_detected).length,
+    skipped_retries: results.filter((result) => result.status === 'already_received').length,
+    ...(batchVersion ? { batch_version: 1, results: results.sort((a, b) => a.index - b.index) } : {}),
   });
 });
