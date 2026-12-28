@@ -14,6 +14,7 @@ import {
   sniffImageFormat,
   timingSafeEqualHex,
   validateClaimOutboxPayload,
+  validateDownloadAttachmentPayload,
   validateHeartbeatPayload,
   validateIngestPayload,
   validateReportOutboxPayload,
@@ -468,5 +469,24 @@ Deno.test('ingest attachment metadata and upload_attachment validate storage fie
       }),
     413,
     'oversize binary rejected',
+  );
+
+  const dlValid = validateDownloadAttachmentPayload({
+    storage_path: 'outbound/11111111-1111-1111-1111-111111111111/photo.jpg',
+  });
+  assertEqual(
+    dlValid.storage_path,
+    'outbound/11111111-1111-1111-1111-111111111111/photo.jpg',
+    'valid outbound download path accepted',
+  );
+  assertThrowsHttp(
+    () => validateDownloadAttachmentPayload({ storage_path: 'outbound/../secret.jpg' }),
+    400,
+    'traversal download path rejected',
+  );
+  assertThrowsHttp(
+    () => validateDownloadAttachmentPayload({ storage_path: 'outbound/uid/script.svg' }),
+    400,
+    'unsupported extension rejected',
   );
 });

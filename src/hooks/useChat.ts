@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useThrottledInvalidate } from './useThrottledInvalidate';
 import type {
+  ChatAttachmentMeta,
   ChatBridgeStatus,
   ChatConversation,
   ChatConversationSummary,
@@ -195,26 +196,54 @@ export function useChatThread(phone: string) {
   return { conversation, messages, outbox };
 }
 
-/** Queue a text. The connector on the PC picks it up and sends it through Google Messages. */
+export type SendChatInput = string | { body?: string; attachments?: ChatAttachmentMeta[] };
+
+/** Queue a text and/or MMS images. The connector on the PC picks it up and sends it through Google Messages. */
 export function useSendChatMessage(phone: string) {
   const queryClient = useQueryClient();
   const { user, profile } = useAuth();
 
   return useMutation({
-    mutationFn: async (body: string) => {
+    mutationFn: async (input: SendChatInput) => {
       if (!user) throw new Error('Not signed in');
+      const trimmedBody = (typeof input === 'string' ? input : (input.body ?? '')).trim();
+      const attachments = typeof input === 'string' ? [] : (input.attachments ?? []);
+      if (!trimmedBody && attachments.length === 0) {
+        throw new Error('Enter a message or attach an image');
+      }
+
       const { data: conversationId, error: openError } = await supabase.rpc('chat_open_conversation', {
         p_phone: phone,
       });
       if (openError) throw openError;
-      const { error } = await supabase.from('chat_outbox').insert({
-        conversation_id: conversationId as string,
-        body: body.trim(),
-        created_by: user.id,
-        created_by_name: profile?.full_name ?? '',
-      });
-      if (error) throw error;
-      return conversationId as string;
+
+      const convId = conversationId as string;
+      const authorName = profile?.full_name ?? '';
+
+      if (attachments.length > 0) {
+        // The bridge requires media and text to be sent separately so the phone does not drop the media.
+        const { error: mmsError } = await supabase.from('chat_outbox').insert({
+          conversation_id: convId,
+          body: '',
+          attachments,
+          created_by: user.id,
+          created_by_name: authorName,
+        });
+        if (mmsError) throw mmsError;
+      }
+
+      if (trimmedBody) {
+        const { error: textError } = await supabase.from('chat_outbox').insert({
+          conversation_id: convId,
+          body: trimmedBody,
+          attachments: [],
+          created_by: user.id,
+          created_by_name: authorName,
+        });
+        if (textError) throw textError;
+      }
+
+      return convId;
     },
     onSuccess: (conversationId) => {
       void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', phone] });

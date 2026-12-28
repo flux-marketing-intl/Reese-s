@@ -13,14 +13,18 @@ import {
   normalizeUsPhone,
   readJsonBodyWithinLimit,
   resolveMessageOrigin,
+  sanitizeAttachments,
   sha256Hex,
+  sniffImageFormat,
   validateClaimOutboxPayload,
+  validateDownloadAttachmentPayload,
   validateHeartbeatPayload,
   validateIngestPayload,
   validateReportOutboxPayload,
   validateUploadAttachmentPayload,
   verifyConnectorKey,
   type ChatOutboxStatus,
+  type ValidatedAttachment,
 } from './helpers.ts';
 
 function jsonResponse(
@@ -230,10 +234,11 @@ Deno.serve(async (req: Request) => {
         );
 
         const validOutboxIds = new Set<string>();
+        const outboxAttachmentsById = new Map<string, ValidatedAttachment[]>();
         if (candidateOutboxIds.length > 0) {
           const { data: matchedOutbox, error: outboxLookupErr } = await adminClient
             .from('chat_outbox')
-            .select('id')
+            .select('id, attachments')
             .eq('conversation_id', conversationId)
             .in('id', candidateOutboxIds);
           if (outboxLookupErr) {
@@ -241,19 +246,44 @@ Deno.serve(async (req: Request) => {
           }
           for (const row of matchedOutbox ?? []) {
             if (typeof row.id === 'string') {
-              validOutboxIds.add(row.id.toLowerCase());
+              const idLower = row.id.toLowerCase();
+              validOutboxIds.add(idLower);
+              try {
+                outboxAttachmentsById.set(idLower, sanitizeAttachments(row.attachments ?? []));
+              } catch {
+                // Keep empty if historical row has non-standard metadata
+              }
             }
           }
         }
 
         const messageRows = dedupedMessages.map((msg) => {
           const verifiedOrigin = resolveMessageOrigin(msg.origin, msg.outbox_id, validOutboxIds);
+          let attachments = msg.attachments;
+          if (verifiedOrigin.origin === 'crm' && verifiedOrigin.outbox_id && attachments.length > 0) {
+            const outboxAtts = outboxAttachmentsById.get(verifiedOrigin.outbox_id) ?? [];
+            if (outboxAtts.length > 0) {
+              attachments = attachments.map((att, idx) => {
+                if (att.storage_path) return att;
+                const fallback = outboxAtts[idx];
+                if (!fallback?.storage_path) return att;
+                return {
+                  ...att,
+                  storage_path: fallback.storage_path,
+                  mime: fallback.mime ?? att.mime,
+                  size: fallback.size ?? att.size,
+                  width: fallback.width ?? att.width,
+                  height: fallback.height ?? att.height,
+                };
+              });
+            }
+          }
           return {
             conversation_id: conversationId,
             bridge_message_id: msg.bridge_message_id,
             direction: msg.direction,
             body: msg.body,
-            attachments: msg.attachments,
+            attachments,
             status: msg.status,
             origin: verifiedOrigin.origin,
             outbox_id: verifiedOrigin.outbox_id,
@@ -289,6 +319,7 @@ Deno.serve(async (req: Request) => {
       const items = (Array.isArray(data) ? data : []).map((row) => ({
         id: row.id as string,
         body: row.body as string,
+        attachments: sanitizeAttachments(row.attachments ?? []),
         phone: row.phone_e164 as string,
         bridge_conversation_id: (row.bridge_conversation_id as string | null) ?? null,
       }));
@@ -300,7 +331,7 @@ Deno.serve(async (req: Request) => {
     if (action === 'list_sending') {
       const { data, error } = await adminClient
         .from('chat_outbox')
-        .select('id, body, status, conversation:chat_conversations!inner(phone_e164, bridge_conversation_id)')
+        .select('id, body, attachments, status, conversation:chat_conversations!inner(phone_e164, bridge_conversation_id)')
         .in('status', ['sending', 'accepted'])
         .order('created_at', { ascending: true })
         .order('id', { ascending: true });
@@ -318,6 +349,7 @@ Deno.serve(async (req: Request) => {
         return {
           id: row.id as string,
           body: row.body as string,
+          attachments: sanitizeAttachments(row.attachments ?? []),
           phone: convObj.phone_e164 ?? '',
           bridge_conversation_id: convObj.bridge_conversation_id ?? null,
           status: row.status as ChatOutboxStatus,
@@ -425,6 +457,35 @@ Deno.serve(async (req: Request) => {
         storage_path: storagePath,
         mime,
         size: bytes.byteLength,
+      });
+    }
+
+    if (action === 'download_attachment') {
+      const { storage_path } = validateDownloadAttachmentPayload(payload);
+      const { data: blob, error: dlErr } = await adminClient.storage
+        .from('chat-attachments')
+        .download(storage_path);
+
+      if (dlErr || !blob) {
+        return json({ error: 'Attachment not found' }, 404);
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > 2_097_152) {
+        return json({ error: 'Attachment exceeds download limit' }, 413);
+      }
+      const detected = sniffImageFormat(bytes);
+      const contentType = detected?.mime ?? (blob.type || 'application/octet-stream');
+
+      console.info(
+        `[chat-connector] action=download_attachment mime=${contentType} bytes=${bytes.byteLength}`,
+      );
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': contentType,
+          'Content-Length': String(bytes.byteLength),
+        },
       });
     }
 

@@ -38,6 +38,10 @@ export interface ValidatedUploadAttachmentPayload {
   ext: 'jpg' | 'png' | 'webp' | 'gif';
 }
 
+export interface ValidatedDownloadAttachmentPayload {
+  storage_path: string;
+}
+
 export interface ValidatedIngestMessage {
   bridge_message_id: string;
   direction: ChatDirection;
@@ -266,7 +270,7 @@ export function validateClaimOutboxPayload(payload: Record<string, unknown>): nu
   return payload.limit;
 }
 
-function sanitizeAttachments(raw: unknown): ValidatedAttachment[] {
+export function sanitizeAttachments(raw: unknown): ValidatedAttachment[] {
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) {
     throw new HttpError(400, 'attachments must be an array');
@@ -450,6 +454,19 @@ export function validateUploadAttachmentPayload(
     mime: detected.mime,
     ext: detected.ext,
   };
+}
+
+export function validateDownloadAttachmentPayload(
+  payload: Record<string, unknown>,
+): ValidatedDownloadAttachmentPayload {
+  if (typeof payload.storage_path !== 'string' || !payload.storage_path.trim()) {
+    throw new HttpError(400, 'download_attachment requires storage_path');
+  }
+  const storagePath = payload.storage_path.trim();
+  if (storagePath.includes('..') || storagePath.includes('//') || !STORAGE_PATH_RE.test(storagePath)) {
+    throw new HttpError(400, 'attachment.storage_path is invalid');
+  }
+  return { storage_path: storagePath };
 }
 
 export function validateIngestPayload(payload: Record<string, unknown>): ValidatedIngestPayload {

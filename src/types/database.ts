@@ -391,6 +391,7 @@ export interface ChatOutboxItem {
   id: string;
   conversation_id: string;
   body: string;
+  attachments: ChatAttachmentMeta[];
   status: ChatOutboxStatus;
   detail: string;
   created_by: string | null;

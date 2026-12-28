@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  ImagePlus,
   Loader2,
   Minus,
   RotateCcw,
@@ -21,7 +22,13 @@ import {
   useMarkChatRead,
   useSendChatMessage,
 } from '../../hooks/useChat';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import {
+  compressAndUploadChatImages,
+  isSupportedImageFile,
+  MAX_OUTBOUND_MMS_IMAGES,
+} from '../../lib/chatMediaUpload';
 import { ChatAttachmentList } from './ChatAttachmentGallery';
 import {
   bridgeIsOnline,
@@ -120,6 +127,7 @@ function OutboxBubble({
 }) {
   const failed = item.status === 'rejected';
   const unclear = item.status === 'ambiguous';
+  const attachments = item.attachments ?? [];
   return (
     <div className="flex flex-col items-end gap-1">
       <div
@@ -132,6 +140,11 @@ function OutboxBubble({
         }`}
       >
         {item.body}
+        <ChatAttachmentList
+          attachments={attachments}
+          outgoing
+          hasBody={Boolean(item.body)}
+        />
       </div>
       <div className="flex items-center gap-2 text-[11px] text-[var(--muted)] px-1">
         {item.status === 'queued' && (
@@ -238,6 +251,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 }
 
 export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindowProps) {
+  const { user } = useAuth();
   const { toast } = useToast();
   const { conversation, messages, outbox } = useChatThread(chat.phone);
   const bridge = useChatBridgeStatus();
@@ -247,15 +261,29 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
 
   const [minimized, setMinimized] = useState(false);
   const [draft, setDraft] = useState('');
+  const [stagedFiles, setStagedFiles] = useState<Array<{ id: string; file: File; previewUrl: string }>>([]);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const stagedFilesRef = useRef(stagedFiles);
+  stagedFilesRef.current = stagedFiles;
   const markedRef = useRef<string | null>(null);
   const isNearBottomRef = useRef(true);
   const initialScrolledRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      for (const item of stagedFilesRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   const conv = conversation.data;
   const unread = isChatUnread(conv);
@@ -321,32 +349,116 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
     return () => window.removeEventListener('resize', onResize);
   }, [narrow, pos]);
 
+  const addStagedFiles = useCallback(
+    (incoming: File[]) => {
+      const valid: File[] = [];
+      let rejectedCount = 0;
+      for (const f of incoming) {
+        if (isSupportedImageFile(f)) {
+          valid.push(f);
+        } else {
+          rejectedCount++;
+        }
+      }
+      if (rejectedCount > 0) {
+        toast('Only JPG, PNG, WebP, or GIF images can be sent via MMS', 'error');
+      }
+      if (valid.length === 0) return;
+
+      setStagedFiles((prev) => {
+        const available = MAX_OUTBOUND_MMS_IMAGES - prev.length;
+        if (available <= 0) {
+          toast(`Maximum ${MAX_OUTBOUND_MMS_IMAGES} photos per message`, 'error');
+          return prev;
+        }
+        const slice = valid.slice(0, available);
+        if (valid.length > slice.length) {
+          toast(`Only the first ${available} photo(s) were added (max ${MAX_OUTBOUND_MMS_IMAGES})`, 'error');
+        }
+        const nextItems = slice.map((file, idx) => ({
+          id: `${Date.now()}-${idx}-${Math.random().toString(16).slice(2)}`,
+          file,
+          previewUrl: URL.createObjectURL(file),
+        }));
+        return [...prev, ...nextItems];
+      });
+    },
+    [toast],
+  );
+
+  const removeStagedFile = useCallback((id: string) => {
+    setStagedFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  const clearAllStagedFiles = useCallback(() => {
+    setStagedFiles((prev) => {
+      for (const item of prev) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      return [];
+    });
+  }, []);
+
   const online = bridgeIsOnline(bridge.data);
   const trimmed = draft.trim();
-  const canSend = trimmed.length > 0 && trimmed.length <= MAX_LENGTH && !send.isPending;
+  const isBusy = send.isPending || uploadingMedia;
+  const canSend =
+    (trimmed.length > 0 || stagedFiles.length > 0) &&
+    trimmed.length <= MAX_LENGTH &&
+    !isBusy;
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSend) return;
     const body = trimmed;
+    const filesSnapshot = stagedFiles.map((s) => s.file);
     isNearBottomRef.current = true;
-    send.mutate(body, {
-      onSuccess: () => {
-        setDraft('');
-        scrollToBottom('smooth');
+
+    let uploadedAttachments = undefined;
+    if (filesSnapshot.length > 0) {
+      if (!user) {
+        toast('Please sign in to send photos', 'error');
+        return;
+      }
+      setUploadingMedia(true);
+      try {
+        uploadedAttachments = await compressAndUploadChatImages(filesSnapshot, user.id);
+      } catch (err) {
+        toast(err instanceof Error ? err.message : 'Could not prepare image', 'error');
+        setUploadingMedia(false);
+        return;
+      }
+      setUploadingMedia(false);
+    }
+
+    send.mutate(
+      { body, attachments: uploadedAttachments },
+      {
+        onSuccess: () => {
+          setDraft('');
+          clearAllStagedFiles();
+          scrollToBottom('smooth');
+        },
+        onError: (err) => toast(err instanceof Error ? err.message : 'Could not queue the message', 'error'),
       },
-      onError: (err) => toast(err instanceof Error ? err.message : 'Could not queue the message', 'error'),
-    });
+    );
   };
 
   const handleRetryOutbox = (item: ChatOutboxItem) => {
     isNearBottomRef.current = true;
-    send.mutate(item.body, {
-      onSuccess: () => {
-        toast('Message re-queued');
-        scrollToBottom('smooth');
+    send.mutate(
+      { body: item.body, attachments: item.attachments ?? [] },
+      {
+        onSuccess: () => {
+          toast('Message re-queued');
+          scrollToBottom('smooth');
+        },
+        onError: (err) => toast(err instanceof Error ? err.message : 'Retry failed', 'error'),
       },
-      onError: (err) => toast(err instanceof Error ? err.message : 'Retry failed', 'error'),
-    });
+    );
   };
 
   const handleCopyPhone = async () => {
@@ -422,8 +534,31 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
             onClose();
           }
         }}
+        onDragOver={(e) => {
+          if (minimized) return;
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            setDragActive(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDragActive(false);
+          }
+        }}
+        onDrop={(e) => {
+          setDragActive(false);
+          if (minimized) return;
+          const dropped = Array.from(e.dataTransfer?.files ?? []);
+          if (dropped.length > 0) {
+            e.preventDefault();
+            addStagedFiles(dropped);
+          }
+        }}
         style={{ ...style, boxShadow: 'var(--shadow-float)' }}
-        className={`pointer-events-auto fixed z-[45] flex flex-col overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
+        className={`pointer-events-auto fixed z-[45] flex flex-col overflow-hidden rounded-xl border bg-[var(--surface)] text-[var(--text)] ${
+          dragActive ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]' : 'border-[var(--hairline)]'
+        } ${
           minimized ? '' : narrow ? 'h-[min(76dvh,560px)]' : 'h-[480px] max-h-[calc(100vh-76px)]'
         }`}
       >
@@ -584,30 +719,95 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
             </div>
 
             <div className="shrink-0 border-t border-[var(--hairline)] bg-[var(--surface)] p-2.5">
-              <div className="flex items-end gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const chosen = Array.from(e.target.files ?? []);
+                  if (chosen.length > 0) addStagedFiles(chosen);
+                  e.target.value = '';
+                }}
+              />
+              {stagedFiles.length > 0 && (
+                <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--hairline)] bg-[var(--surface-subtle)] p-1.5">
+                  {stagedFiles.map((item) => (
+                    <div
+                      key={item.id}
+                      className="relative h-12 w-12 shrink-0 overflow-hidden rounded-md border border-[var(--hairline)] bg-[var(--surface)]"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name || 'Selected image'}
+                        className="h-full w-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={`Remove ${item.file.name || 'image'}`}
+                        onClick={() => removeStagedFile(item.id)}
+                        className="absolute right-0.5 top-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black cursor-pointer disabled:opacity-50"
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ))}
+                  {trimmed.length > 0 && (
+                    <span className="text-[10.5px] text-[var(--muted)] px-1">
+                      Photo sends first, then text
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Attach photo (MMS)"
+                  title="Attach photo (MMS)"
+                  disabled={isBusy || stagedFiles.length >= MAX_OUTBOUND_MMS_IMAGES}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex h-10 w-9 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hairline)] bg-[var(--bg)] text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50 transition-ui cursor-pointer"
+                >
+                  <ImagePlus size={16} strokeWidth={1.75} />
+                </button>
                 <textarea
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
+                  onPaste={(e) => {
+                    const pastedImages = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                      f.type.startsWith('image/'),
+                    );
+                    if (pastedImages.length > 0) {
+                      e.preventDefault();
+                      addStagedFiles(pastedImages);
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      submit();
+                      void submit();
                     }
                   }}
                   rows={2}
                   maxLength={MAX_LENGTH}
-                  placeholder="Message (Enter to send, Shift+Enter for new line)"
+                  placeholder={
+                    stagedFiles.length > 0
+                      ? 'Optional message after photo…'
+                      : 'Message (Enter to send, Shift+Enter for new line)'
+                  }
                   aria-label="Message"
                   className="min-h-[42px] max-h-28 w-full resize-none rounded-lg border border-[var(--hairline)] bg-[var(--bg)] px-3 py-2 text-[13px] text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-ring)] focus:outline-none transition-ui"
                 />
                 <button
                   type="button"
-                  aria-label="Send message"
+                  aria-label={stagedFiles.length > 0 ? 'Send MMS' : 'Send message'}
                   disabled={!canSend}
-                  onClick={submit}
+                  onClick={() => void submit()}
                   className="inline-flex h-10 w-10 max-md:h-11 max-md:w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)] hover:bg-[var(--accent-hover)] disabled:pointer-events-none disabled:opacity-50 transition-ui cursor-pointer shadow-[var(--shadow-xs)]"
                 >
-                  {send.isPending ? (
+                  {isBusy ? (
                     <Loader2 size={15} className="animate-spin" />
                   ) : (
                     <Send size={15} strokeWidth={1.75} />
