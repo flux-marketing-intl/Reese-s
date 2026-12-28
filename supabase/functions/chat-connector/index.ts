@@ -284,6 +284,7 @@ Deno.serve(async (req: Request) => {
             direction: msg.direction,
             body: msg.body,
             attachments,
+            reactions: msg.reactions,
             status: msg.status,
             origin: verifiedOrigin.origin,
             outbox_id: verifiedOrigin.outbox_id,

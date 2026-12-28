@@ -37,7 +37,12 @@ import {
   type OutgoingDeliveryTone,
 } from '../../lib/chatStatus';
 import { formatUsPhoneDisplay } from '../../lib/chatPhone';
-import type { ChatMessage, ChatOutboxItem, ChatProtocol } from '../../types/database';
+import type {
+  ChatMessage,
+  ChatMessageReaction,
+  ChatOutboxItem,
+  ChatProtocol,
+} from '../../types/database';
 
 export const CHAT_WINDOW_WIDTH = 356;
 const MAX_LENGTH = 4000;
@@ -202,9 +207,50 @@ function OutboxBubble({
   );
 }
 
+function ReactionBadges({
+  reactions,
+  outgoing,
+}: {
+  reactions: ChatMessageReaction[];
+  outgoing: boolean;
+}) {
+  if (!reactions || reactions.length === 0) return null;
+  return (
+    <div className={`flex flex-wrap gap-1 px-1 ${outgoing ? 'justify-end' : 'justify-start'}`}>
+      {reactions.map((r) => {
+        const who =
+          r.from_me && r.from_contact
+            ? 'You and contact'
+            : r.from_me
+              ? 'You'
+              : 'Contact';
+        return (
+          <span
+            key={r.emoji}
+            title={`${who} reacted ${r.emoji}`}
+            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11.5px] leading-none shadow-[var(--shadow-2xs)] ${
+              r.from_me
+                ? 'border-[var(--accent)]/40 bg-[var(--accent-subtle)] text-[var(--text)]'
+                : 'border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)]'
+            }`}
+          >
+            <span aria-hidden="true">{r.emoji}</span>
+            {r.count > 1 && (
+              <span className="font-mono-tabular text-[10.5px] font-medium text-[var(--text-secondary)]">
+                {r.count}
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function MessageBubble({ message }: { message: ChatMessage }) {
   const outgoing = message.direction === 'outgoing';
   const attachments = message.attachments ?? [];
+  const reactions = message.reactions ?? [];
   const delivery = outgoing ? getOutgoingMessageDeliveryState(message.status) : null;
   const bubbleClass = outgoing
     ? delivery?.tone === 'failed'
@@ -224,6 +270,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           hasBody={Boolean(message.body)}
         />
       </div>
+      <ReactionBadges reactions={reactions} outgoing={outgoing} />
       <div
         className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[10.5px] ${
           outgoing ? 'justify-end' : 'justify-start'

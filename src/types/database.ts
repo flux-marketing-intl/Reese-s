@@ -364,6 +364,13 @@ export interface ChatAttachmentMeta {
   height?: number;
 }
 
+export interface ChatMessageReaction {
+  emoji: string;
+  count: number;
+  from_me?: boolean;
+  from_contact?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -371,6 +378,7 @@ export interface ChatMessage {
   direction: ChatDirection;
   body: string;
   attachments: ChatAttachmentMeta[];
+  reactions?: ChatMessageReaction[];
   status: string;
   origin: '' | 'crm' | 'phone';
   outbox_id: string | null;

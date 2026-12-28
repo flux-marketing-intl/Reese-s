@@ -1,6 +1,7 @@
 export const MAX_REQUEST_BYTES = 1_048_576; // 1 MB
 export const MAX_UPLOAD_ATTACHMENT_BYTES = 524_288; // 512 KB binary (~683 KB base64)
 export const MAX_INGEST_MESSAGES = 200;
+export const MAX_REACTIONS_PER_MESSAGE = 50;
 export const MAX_MESSAGE_BODY_CHARS = 20_000;
 export const DEFAULT_CLAIM_LIMIT = 5;
 export const MAX_CLAIM_LIMIT = 10;
@@ -42,11 +43,19 @@ export interface ValidatedDownloadAttachmentPayload {
   storage_path: string;
 }
 
+export interface ValidatedReaction {
+  emoji: string;
+  count: number;
+  from_me: boolean;
+  from_contact: boolean;
+}
+
 export interface ValidatedIngestMessage {
   bridge_message_id: string;
   direction: ChatDirection;
   body: string;
   attachments: ValidatedAttachment[];
+  reactions: ValidatedReaction[];
   status: string;
   origin: ChatOrigin;
   outbox_id: string | null;
@@ -348,6 +357,66 @@ export function sanitizeAttachments(raw: unknown): ValidatedAttachment[] {
   return out;
 }
 
+export function sanitizeReactions(raw: unknown): ValidatedReaction[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, 'reactions must be an array');
+  }
+  if (raw.length > MAX_REACTIONS_PER_MESSAGE) {
+    throw new HttpError(400, `Maximum ${MAX_REACTIONS_PER_MESSAGE} reactions per message`);
+  }
+  const byEmoji = new Map<string, ValidatedReaction>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new HttpError(400, 'Each reaction must be an object');
+    }
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.emoji !== 'string' || !obj.emoji.trim()) {
+      throw new HttpError(400, 'reaction.emoji must be a non-empty string');
+    }
+    const emoji = obj.emoji.trim();
+    if (emoji.length > 32) {
+      throw new HttpError(400, 'reaction.emoji exceeds maximum length');
+    }
+
+    let count = 1;
+    if (obj.count !== undefined && obj.count !== null) {
+      if (
+        typeof obj.count !== 'number' ||
+        !Number.isInteger(obj.count) ||
+        obj.count < 1 ||
+        obj.count > 1000
+      ) {
+        throw new HttpError(400, 'reaction.count must be a positive integer');
+      }
+      count = obj.count;
+    }
+
+    if (obj.from_me !== undefined && obj.from_me !== null && typeof obj.from_me !== 'boolean') {
+      throw new HttpError(400, 'reaction.from_me must be a boolean');
+    }
+    if (
+      obj.from_contact !== undefined &&
+      obj.from_contact !== null &&
+      typeof obj.from_contact !== 'boolean'
+    ) {
+      throw new HttpError(400, 'reaction.from_contact must be a boolean');
+    }
+    const fromMe = obj.from_me === true;
+    const fromContact = obj.from_contact === true;
+
+    const prev = byEmoji.get(emoji);
+    if (prev) {
+      prev.count = Math.min(1000, prev.count + count);
+      prev.from_me = prev.from_me || fromMe;
+      prev.from_contact = prev.from_contact || fromContact;
+    } else {
+      byEmoji.set(emoji, { emoji, count, from_me: fromMe, from_contact: fromContact });
+    }
+  }
+  return Array.from(byEmoji.values());
+}
+
 export function sniffImageFormat(
   bytes: Uint8Array,
 ): { mime: SupportedImageMime; ext: 'jpg' | 'png' | 'webp' | 'gif' } | null {
@@ -545,6 +614,7 @@ export function validateIngestPayload(payload: Record<string, unknown>): Validat
       }
 
       const attachments = sanitizeAttachments(msg.attachments);
+      const reactions = sanitizeReactions(msg.reactions);
 
       let status = '';
       if (msg.status !== undefined && msg.status !== null) {
@@ -582,6 +652,7 @@ export function validateIngestPayload(payload: Record<string, unknown>): Validat
         direction,
         body,
         attachments,
+        reactions,
         status,
         origin,
         outbox_id: outboxId,

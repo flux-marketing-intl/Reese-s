@@ -10,6 +10,7 @@ import {
   normalizeUsPhone,
   readJsonBodyWithinLimit,
   resolveMessageOrigin,
+  sanitizeReactions,
   sha256Hex,
   sniffImageFormat,
   timingSafeEqualHex,
@@ -489,4 +490,37 @@ Deno.test('ingest attachment metadata and upload_attachment validate storage fie
     400,
     'unsupported extension rejected',
   );
+
+  const reactionIngest = validateIngestPayload({
+    conversations: [
+      {
+        phone: '+15125550142',
+        bridge_conversation_id: 'c1',
+        protocol: 'rcs',
+        messages: [
+          {
+            bridge_message_id: 'm1',
+            direction: 'outgoing',
+            body: 'Hello',
+            attachments: [],
+            reactions: [
+              { emoji: '👍', count: 1, from_me: false, from_contact: true },
+              { emoji: '👍', count: 1, from_me: true, from_contact: false },
+            ],
+            status: 'outgoing_delivered',
+            origin: 'crm',
+            sent_at: '2026-12-28T15:12:16Z',
+          },
+        ],
+      },
+    ],
+  });
+  const parsedReactions = reactionIngest.conversations[0].messages[0].reactions;
+  assertEqual(parsedReactions.length, 1, 'duplicate emojis merged cleanly');
+  assertEqual(parsedReactions[0].count, 2, 'merged reaction count');
+  assertEqual(parsedReactions[0].from_me, true, 'from_me preserved');
+  assertEqual(parsedReactions[0].from_contact, true, 'from_contact preserved');
+
+  assertEqual(sanitizeReactions(undefined).length, 0, 'missing reactions defaults empty');
+  assertThrowsHttp(() => sanitizeReactions([{ emoji: '   ' }]), 400, 'blank emoji rejected');
 });
