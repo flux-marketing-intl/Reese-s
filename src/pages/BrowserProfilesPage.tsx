@@ -28,6 +28,7 @@ import { geocodeUsArea } from '../lib/geocode';
 import { pktDayKey, pktNextMidnight, pktTodayKey } from '../lib/timezone';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { BATCH_MAX_CONCURRENT } from '../lib/profileBatch';
 import { useProfileBatch } from '../contexts/ProfileBatchContext';
 import { useGridPreferences } from '../hooks/useGridPreferences';
 import { DataGrid, TruncatedCell } from '../components/grid/DataGrid';
@@ -994,14 +995,14 @@ export function BrowserProfilesPage() {
                   size="sm"
                   variant="primary"
                   onClick={() => void handleOpenSelectedProfiles()}
-                  title="Maintains up to 5 open profiles concurrently; opens the next as M&M's finishes and closes each window"
+                  title={`Maintains up to ${BATCH_MAX_CONCURRENT} open profiles concurrently; opens the next as M&M's finishes and closes each window`}
                 >
                   <Rocket size={13} strokeWidth={1.5} />
                   <span>
                     {batchState.status === 'running'
                       ? `Queue +${selectedArray.length}`
-                      : selectedArray.length > 5
-                        ? `Open ${selectedArray.length} Profiles (5 at a time)`
+                      : selectedArray.length > BATCH_MAX_CONCURRENT
+                        ? `Open ${selectedArray.length} Profiles (${BATCH_MAX_CONCURRENT} at a time)`
                         : `Open ${selectedArray.length === 1 ? 'Profile' : `${selectedArray.length} Profiles`}`}
                   </span>
                 </Button>
@@ -1138,7 +1139,7 @@ export function BrowserProfilesPage() {
         </div>
       )}
 
-      {/* Rolling 5-concurrent batch runner banner */}
+      {/* Rolling concurrent batch runner banner */}
       {profileView !== 'performance' && batchState.status !== 'idle' && (
         <div className="shrink-0 px-4 md:px-6 pb-2 bg-[var(--bg)]">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface)] px-3.5 py-2">
