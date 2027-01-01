@@ -11,6 +11,10 @@ import { ServiceCombobox } from '../service-combobox';
 import { Button, Input, Textarea } from '../ui/Primitives';
 import { StatusDot } from '../ui/StatusDot';
 import { validateLeadForm } from '../leads/validateLeadForm';
+import {
+  PhoneLookupCandidates,
+  pickPreferredLookupPhone,
+} from './PhoneLookupCandidates';
 
 interface ConvertLeadDialogProps {
   post: RawPost | null;
@@ -54,10 +58,8 @@ export function ConvertLeadDialog({
     if (open && post) {
       setCustName(post.name || '');
       const textPhones = extractUsPhonesFromText(post.post_text || '');
-      const firstActiveWireless = (post.phone_lookup_results ?? [])
-        .flatMap((c) => c.phones)
-        .find((ph) => !ph.isInactive)?.number;
-      const primary = initialPhone || textPhones[0]?.number || firstActiveWireless || '';
+      const firstActivePhone = pickPreferredLookupPhone(post.phone_lookup_results ?? []);
+      const primary = initialPhone || textPhones[0]?.number || firstActivePhone || '';
       const primaryNorm = normalizePhone(primary);
       const extraFromText = textPhones
         .map((ph) => ph.number)
@@ -93,9 +95,7 @@ export function ConvertLeadDialog({
     const requestedPostId = post.id;
     const updated = await onLookupPhones(post);
     if (!updated || post.id !== requestedPostId) return;
-    const firstActive = (updated.phone_lookup_results ?? [])
-      .flatMap((c) => c.phones)
-      .find((ph) => !ph.isInactive)?.number;
+    const firstActive = pickPreferredLookupPhone(updated.phone_lookup_results ?? []);
     if (firstActive && !normalizePhone(phoneNumber)) {
       setPhoneNumber(formatUsPhoneInput(firstActive));
     }
@@ -350,7 +350,9 @@ export function ConvertLeadDialog({
                 <div className="mt-2 rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2 text-[12px]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-[var(--muted)]">
-                      TruePeopleSearch Wireless
+                      TruePeopleSearch Results
+                      {(post.phone_lookup_results?.length ?? 0) > 0 &&
+                        ` · ${Math.min(post.phone_lookup_results.length, 5)} profile${post.phone_lookup_results.length === 1 ? '' : 's'}`}
                     </span>
                     {onLookupPhones && post.status === 'Qualified' && !post.duplicate_detected && (
                       <button
@@ -366,7 +368,7 @@ export function ConvertLeadDialog({
                             : phoneLookupState === 'queued'
                               ? 'Queued…'
                               : post.phone_lookup_status === 'idle'
-                                ? 'Find Wireless Phones'
+                                ? 'Find Phones'
                                 : 'Re-check'}
                         </span>
                       </button>
@@ -380,58 +382,17 @@ export function ConvertLeadDialog({
                   {(post.phone_lookup_results?.length ?? 0) === 0 ? (
                     <p className="mt-1 text-[11.5px] text-[var(--muted)]">
                       {post.phone_lookup_status === 'not_found'
-                        ? 'No wireless numbers found.'
-                        : 'Click Find Wireless Phones to search by name and area.'}
+                        ? 'No phone numbers found.'
+                        : 'Click Find Phones to search by name and area.'}
                     </p>
                   ) : (
-                    <div className="mt-1.5 space-y-1.5">
-                      {post.phone_lookup_results.map((cand, cIdx) => (
-                        <div key={`${cand.personId || cand.fullName}-${cIdx}`} className="space-y-1">
-                          <div className="text-[11px] text-[var(--muted)] truncate">
-                            <span className="font-medium text-[var(--text)]">{cand.fullName}</span>
-                            {cand.age !== null ? ` · ${cand.age}` : ''}
-                            {cand.livesIn ? ` · ${cand.livesIn}` : ''}
-                          </div>
-                          <div className="space-y-1">
-                            {cand.phones.map((ph) => {
-                              const isSelectedPrimary =
-                                normalizePhone(phoneNumber) === normalizePhone(ph.number);
-                              const isSelectedExtra = extraPhones.some(
-                                (ep) => normalizePhone(ep) === normalizePhone(ph.number),
-                              );
-                              return (
-                                <button
-                                  key={ph.e164}
-                                  type="button"
-                                  onClick={() => applySuggestedPhone(ph)}
-                                  className={`flex w-full items-center justify-between gap-2 rounded-[4px] border px-2 py-1 text-left transition-ui cursor-pointer ${
-                                    isSelectedPrimary || isSelectedExtra
-                                      ? 'border-[var(--accent)] bg-[var(--surface-selected)]'
-                                      : 'border-[var(--hairline)] bg-[var(--surface)] hover:bg-[var(--surface-hover)]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`font-mono-tabular text-[12px] ${
-                                      ph.isInactive
-                                        ? 'text-[var(--muted)] line-through'
-                                        : 'text-[var(--text)] font-medium'
-                                    }`}
-                                  >
-                                    {ph.number}
-                                  </span>
-                                  <span className="font-mono-tabular text-[11px] text-[var(--muted)] truncate">
-                                    {ph.lastReported ? `Last ${ph.lastReported}` : 'No date'}
-                                    {ph.carrier ? ` · ${ph.carrier}` : ''}
-                                    {ph.isPrimary ? ' · Primary' : ''}
-                                    {ph.isInactive ? ' · Inactive' : ''}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <PhoneLookupCandidates
+                      candidates={post.phone_lookup_results}
+                      mode="picker"
+                      selectedPrimaryPhone={phoneNumber}
+                      selectedExtraPhones={extraPhones}
+                      onSelectPhone={applySuggestedPhone}
+                    />
                   )}
                 </div>
               )}

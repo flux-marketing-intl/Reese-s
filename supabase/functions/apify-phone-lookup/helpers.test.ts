@@ -2,10 +2,14 @@ import {
   ApifyPlanError,
   DEFAULT_APIFY_ACTOR_ID,
   buildActorRunInput,
+  buildMyActorRunInput,
   buildTruePeopleSearchQuery,
+  classifyMyActorLogForTarget,
   cleanPersonName,
   extractUsLocation,
+  filterDatasetItemsForTarget,
   formatUsPhone,
+  isCustomMyActor,
   normalizeActorSlug,
   parseApifyPersonResults,
   parseLastReportedRank,
@@ -22,10 +26,14 @@ function assertEqual<T>(actual: T, expected: T, msg: string): void {
 }
 
 Deno.test('normalizeActorSlug formats actor slugs cleanly', () => {
-  assertEqual(normalizeActorSlug(undefined), DEFAULT_APIFY_ACTOR_ID, 'defaults to scrapeunblocker');
+  assertEqual(normalizeActorSlug(undefined), DEFAULT_APIFY_ACTOR_ID, 'defaults to quilty_panicgrass~my-actor');
+  assertEqual(DEFAULT_APIFY_ACTOR_ID, 'quilty_panicgrass~my-actor', 'default actor ID is custom actor');
+  assertEqual(isCustomMyActor('quilty_panicgrass~my-actor'), true, 'detects custom actor slug');
+  assertEqual(isCustomMyActor('9BbmI05zFhTwy30PD'), true, 'detects custom actor ID');
+  assertEqual(isCustomMyActor('scrapeunblocker~truepeoplesearch-scraper'), false, 'distinguishes legacy actor');
   assertEqual(
-    normalizeActorSlug('memo23/truepeoplesearch-people-search-scraper'),
-    'memo23~truepeoplesearch-people-search-scraper',
+    normalizeActorSlug('quilty_panicgrass/my-actor'),
+    'quilty_panicgrass~my-actor',
     'normalizes slash to tilde',
   );
   assertEqual(
@@ -33,6 +41,38 @@ Deno.test('normalizeActorSlug formats actor slugs cleanly', () => {
     'scrapeunblocker~truepeoplesearch-scraper',
     'keeps tilde form',
   );
+
+  const myActorSingle = buildActorRunInput('quilty_panicgrass~my-actor', 'Jane Doe, Springfield, MO');
+  assertEqual(
+    JSON.stringify(myActorSingle.names),
+    JSON.stringify(['Jane Doe|Springfield, MO']),
+    'custom actor encodes name|location',
+  );
+  assertEqual(myActorSingle.city, 'Springfield', 'custom actor extracts single city');
+  assertEqual(myActorSingle.state, 'MO', 'custom actor extracts single state');
+  assertEqual(myActorSingle.maxResultsPerSearch, 5, 'custom actor requests up to 5 profiles');
+
+  const myActorJr = buildActorRunInput('quilty_panicgrass~my-actor', 'John Smith, Jr., Austin, TX 78701');
+  assertEqual(
+    JSON.stringify(myActorJr.names),
+    JSON.stringify(['John Smith, Jr.|Austin, TX 78701']),
+    'preserves name suffix before trailing city/state/zip',
+  );
+  assertEqual(myActorJr.city, 'Austin', 'extracts city with zip');
+  assertEqual(myActorJr.state, 'TX', 'extracts state with zip');
+
+  const myActorBatch = buildMyActorRunInput([
+    { cleanName: 'Kim Wermes', location: 'Colorado Springs, CO' },
+    { cleanName: 'Jennifer Torres', location: 'Ventura, CA' },
+    { cleanName: 'Kim Wermes', location: 'Colorado Springs, CO' },
+  ]);
+  assertEqual(
+    JSON.stringify(myActorBatch.names),
+    JSON.stringify(['Kim Wermes|Colorado Springs, CO', 'Jennifer Torres|Ventura, CA']),
+    'batch deduplicates identical name+location targets',
+  );
+  assertEqual(myActorBatch.city, undefined, 'batch omits global city');
+  assertEqual(myActorBatch.state, undefined, 'batch omits global state');
 
   const suInput = buildActorRunInput('scrapeunblocker~truepeoplesearch-scraper', 'Jane Doe, Springfield, MO');
   assertEqual(suInput.maxResultsPerSearch, 3, 'scrapeunblocker requests up to 3 profiles');
@@ -238,4 +278,198 @@ Deno.test('parseApifyPersonResults rejects 555-01xx demo records and unrelated p
   );
   assertEqual(ranked.length, 2, 'keeps matching candidates');
   assertEqual(ranked[0].fullName, 'Kalisha Smith', 'ranks full-name + state match first');
+});
+
+Deno.test('parses quilty_panicgrass/my-actor multi-line phone strings, batches, city ranking, and logs', () => {
+  assertEqual(cleanPersonName('John | Doe (Nextdoor)'), 'John Doe', 'strips pipe delimiter from names');
+
+  const multiTargetDataset = [
+    {
+      searchedName: 'Jennifer Torres',
+      searchedLocation: 'Ventura, CA',
+      name: 'Jennifer Torres',
+      location: 'Oxnard, CA',
+      currentAddress: '2010 Sutter Pl, Oxnard, CA 93033',
+      phones: [
+        '(805) 814-0094 - Wireless\nPossible Primary Phone\nLast reported Nov 2026\nVerizon Wireless',
+        '(805) 488-1761 - Landline\nLast reported Nov 2011\nFrontier Communications',
+        '(805) 246-5402 - Voip\nLast reported May 2018\nCharter Communications',
+        '(805) 794-5640 - Wireless\nLast reported Mar 2016\nVerizon Wireless\nInactive',
+      ],
+      url: 'https://truepeoplesearch.com/find/person/pxr44268ul9l9089n2r0r',
+    },
+    {
+      searchedName: 'Jennifer Torres',
+      searchedLocation: 'Ventura, CA',
+      name: 'Jennifer Torres',
+      location: 'Ventura, CA',
+      currentAddress: '323 S Catalina St, Ventura, CA 93001',
+      phones: [
+        '(805) 644-1234 - Wireless\nPossible Primary Phone\nLast reported Oct 2026\nAT&T',
+      ],
+      url: 'https://truepeoplesearch.com/find/person/p9099l8rnr66u68848n2',
+    },
+    {
+      searchedName: 'Kim Wermes',
+      searchedLocation: 'Colorado Springs, CO',
+      name: 'Kim Keiss',
+      location: 'Rio Rancho, NM',
+      currentAddress: '2127 N Ensenada Cir SE, Rio Rancho, NM 87124',
+      phones: [
+        '(505) 999-8675 - Wireless\nPossible Primary Phone\nLast reported Nov 2026\nVerizon Wireless',
+        '(841) 552-0521 - Landline\nLast reported Jun 2011\nInactive',
+      ],
+      url: 'https://truepeoplesearch.com/find/person/pxl2u906ru008u86nlnn2',
+    },
+  ];
+
+  const jenniferItems = filterDatasetItemsForTarget(multiTargetDataset, 'Jennifer Torres', 'Ventura, CA');
+  assertEqual(jenniferItems.length, 2, 'filters dataset items for Jennifer Torres');
+  const jenniferParsed = parseApifyPersonResults(jenniferItems, {
+    expectedName: 'Jennifer Torres',
+    expectedLocation: 'Ventura, CA',
+    includeAllPhoneTypes: true,
+    maxCandidates: 5,
+  });
+  assertEqual(jenniferParsed.length, 2, 'keeps matching Jennifer Torres candidates');
+  assertEqual(jenniferParsed[0].livesIn, 'Ventura, CA', 'ranks exact city+state match first');
+  assertEqual(
+    jenniferParsed[0].currentAddress,
+    '323 S Catalina St, Ventura, CA 93001',
+    'preserves full currentAddress',
+  );
+  assertEqual(jenniferParsed[0].personId, 'p9099l8rnr66u68848n2', 'extracts personId from profile URL');
+  assertEqual(jenniferParsed[1].phones.length, 4, 'keeps Wireless, Voip, Landline, and Inactive numbers');
+  assertEqual(jenniferParsed[1].phones[0].number, '(805) 814-0094', 'parses primary wireless first');
+  assertEqual(jenniferParsed[1].phones[0].type, 'Wireless', 'preserves Wireless type');
+  assertEqual(jenniferParsed[1].phones[0].isPrimary, true, 'detects Possible Primary Phone');
+  assertEqual(jenniferParsed[1].phones[0].lastReported, 'Nov 2026', 'parses Last reported date');
+  assertEqual(jenniferParsed[1].phones[0].carrier, 'Verizon Wireless', 'parses carrier');
+  assertEqual(jenniferParsed[1].phones[1].type, 'Voip', 'sorts active Voip after Wireless');
+  assertEqual(jenniferParsed[1].phones[2].type, 'Landline', 'sorts active Landline after Voip');
+  assertEqual(jenniferParsed[1].phones[3].isInactive, true, 'sorts Inactive last');
+  assertEqual(jenniferParsed[1].phones[3].carrier, 'Verizon Wireless', 'keeps carrier alongside Inactive');
+
+  // Verify up to 5 profiles are retained even when a profile only has Landline/Voip
+  const fiveProfiles = parseApifyPersonResults(
+    [
+      {
+        searchedName: 'Jennifer Torres',
+        searchedLocation: 'Ventura, CA',
+        name: 'Jess Torres',
+        location: 'Folsom, CA',
+        currentAddress: '848 Densmore Way, Folsom, CA 95630',
+        phones: ['(916) 247-4245 - Wireless\nLast reported Nov 2026\nT-Mobile'],
+        url: 'https://truepeoplesearch.com/find/person/p1',
+      },
+      {
+        searchedName: 'Jennifer Torres',
+        searchedLocation: 'Ventura, CA',
+        name: 'Jennifer Tarin',
+        location: 'Apple Valley, CA',
+        currentAddress: '14616 Osage Rd, Apple Valley, CA 92307',
+        phones: ['(760) 241-9612 - Landline\nLast reported Nov 2026\nCharter'],
+        url: 'https://truepeoplesearch.com/find/person/p2',
+      },
+      {
+        searchedName: 'Jennifer Torres',
+        searchedLocation: 'Ventura, CA',
+        name: 'Jennifer Torres',
+        location: 'Oxnard, CA',
+        currentAddress: '2010 Sutter Pl, Oxnard, CA 93033',
+        phones: ['(805) 814-0094 - Wireless\nLast reported Nov 2026\nVerizon'],
+        url: 'https://truepeoplesearch.com/find/person/p3',
+      },
+      {
+        searchedName: 'Jennifer Torres',
+        searchedLocation: 'Ventura, CA',
+        name: 'Jennifer Torres',
+        location: 'Carlsbad, CA',
+        currentAddress: '357 Chestnut Ave #65, Carlsbad, CA 92008',
+        phones: ['(619) 206-8157 - Voip\nLast reported Nov 2026\nAT&T'],
+        url: 'https://truepeoplesearch.com/find/person/p4',
+      },
+      {
+        searchedName: 'Jennifer Torres',
+        searchedLocation: 'Ventura, CA',
+        name: 'Jennifer Torres',
+        location: 'Ventura, CA',
+        currentAddress: '323 S Catalina St, Ventura, CA 93001',
+        phones: ['(805) 269-6210 - Landline\nLast reported Nov 2026\nComcast'],
+        url: 'https://truepeoplesearch.com/find/person/p5',
+      },
+    ],
+    {
+      expectedName: 'Jennifer Torres',
+      expectedLocation: 'Ventura, CA',
+      includeAllPhoneTypes: true,
+      maxCandidates: 5,
+    },
+  );
+  assertEqual(fiveProfiles.length, 5, 'keeps all 5 profiles including landline-only and voip-only matches');
+  assertEqual(fiveProfiles[0].currentAddress, '323 S Catalina St, Ventura, CA 93001', 'ranks exact Ventura match first even if landline-only');
+
+  const kimItems = filterDatasetItemsForTarget(multiTargetDataset, 'Kim Wermes', 'Colorado Springs, CO');
+  assertEqual(kimItems.length, 1, 'filters dataset items for Kim Wermes');
+  const kimParsed = parseApifyPersonResults(kimItems, {
+    expectedName: 'Kim Wermes',
+    expectedLocation: 'Colorado Springs, CO',
+  });
+  assertEqual(kimParsed.length, 1, 'keeps first-name match Kim Keiss');
+  assertEqual(kimParsed[0].phones.length, 1, 'drops Landline');
+  assertEqual(kimParsed[0].phones[0].number, '(505) 999-8675', 'formats Kim wireless phone');
+
+  let syntheticMultiLineErr = '';
+  try {
+    parseApifyPersonResults(
+      [
+        {
+          searchedName: 'Jennifer Torres',
+          searchedLocation: 'Ventura, CA',
+          name: 'Jess Torres',
+          location: 'Folsom, CA',
+          phones: [
+            '(916) 555-0140 - Wireless\nPossible Primary Phone\nLast reported Nov 2026\nFrontier Communications',
+          ],
+          url: 'https://truepeoplesearch.com/find/person/p8422u6n2r2lu0982lu6',
+        },
+      ],
+      { expectedName: 'Jennifer Torres', expectedLocation: 'Ventura, CA' },
+    );
+  } catch (err) {
+    syntheticMultiLineErr = err instanceof Error ? err.message : '';
+  }
+  assert(
+    /placeholder 555-01xx/i.test(syntheticMultiLineErr),
+    `expected 555-01xx error for multi-line phone, got: ${syntheticMultiLineErr}`,
+  );
+
+  const solvedLog = [
+    '2026-12-29T20:14:02.466Z INFO  Cloudflare check detected on search page, solving...',
+    '2026-12-29T20:14:31.478Z WARN  Search blocked for "Kim Wermes" (try 2), rotating IP...',
+    '2026-12-29T20:14:36.528Z INFO  Found 1 profile(s) for "Kim Wermes"',
+    '2026-12-29T20:14:39.617Z INFO  Saved 1 profile(s).',
+  ].join('\n');
+  assertEqual(
+    classifyMyActorLogForTarget(solvedLog, 'Kim Wermes').kind,
+    'ok',
+    'does not treat solved Cloudflare intermediate log lines as errors',
+  );
+
+  const failedTargetLog = [
+    '2026-12-29T20:14:31.478Z WARN  Search blocked for "Kim Wermes" (try 3), rotating IP...',
+    '2026-12-29T20:14:35.000Z ERROR Failed to retrieve "Kim Wermes" after 3 attempts.',
+  ].join('\n');
+  assertEqual(
+    classifyMyActorLogForTarget(failedTargetLog, 'Kim Wermes').kind,
+    'retryable_error',
+    'marks exhausted retries for a target as retryable_error',
+  );
+
+  const proxyErrorLog = '2026-12-29T20:14:00.000Z ERROR Error: Apify Proxy is not available for this run.';
+  assertEqual(
+    classifyMyActorLogForTarget(proxyErrorLog, 'Kim Wermes').kind,
+    'fatal_plan_error',
+    'marks missing Apify residential proxy as fatal_plan_error',
+  );
 });

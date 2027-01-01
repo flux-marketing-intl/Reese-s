@@ -1,10 +1,18 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { runAiClassificationEngine } from '../_shared/ai-classifier.ts';
 import {
   enforceRateLimit,
   getClientIpKey,
   handlePreflightOrForbiddenOrigin,
 } from '../_shared/security.ts';
+
+declare const EdgeRuntime: { waitUntil?: (promise: Promise<unknown>) => void } | undefined;
+
+type AdminClient = ReturnType<typeof createClient>;
+
+const STATE_SUFFIX_RE = /,\s*[A-Z]{2}$/;
+const PROFILE_ID_RE = /^\/profile\/([A-Za-z0-9_-]+)/;
 
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -100,6 +108,129 @@ function normalizeImageList(val: unknown): string[] {
   return out;
 }
 
+function canonicalizeProfileUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+  try {
+    const parsed = new URL(rawUrl.trim(), 'https://nextdoor.com');
+    const match = (parsed.pathname || '').match(PROFILE_ID_RE);
+    if (!match || !match[1]) return '';
+    return `https://nextdoor.com/profile/${match[1]}/`;
+  } catch {
+    return '';
+  }
+}
+
+interface SanitizedProfilePhone {
+  number: string;
+  e164: string;
+  count: number;
+  sources: string[];
+}
+
+function sanitizeProfilePhones(raw: unknown): SanitizedProfilePhone[] {
+  if (!Array.isArray(raw)) return [];
+  const byE164 = new Map<string, SanitizedProfilePhone>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawNumber = String(obj.number ?? obj.e164 ?? '').trim();
+    const digits = rawNumber.replace(/\D/g, '');
+    const tenDigits = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+    if (!/^[2-9]\d{2}[2-9]\d{6}$/.test(tenDigits)) continue;
+    const area = tenDigits.slice(0, 3);
+    const exchange = tenDigits.slice(3, 6);
+    const subscriber = tenDigits.slice(6, 10);
+    const e164 = `+1${tenDigits}`;
+    const number = `(${area}) ${exchange}-${subscriber}`;
+    const countNum = Math.max(1, Math.min(999, Math.floor(Number(obj.count) || 1)));
+    const rawSources = Array.isArray(obj.sources)
+      ? obj.sources.map((s) => String(s ?? '').trim()).filter(Boolean)
+      : [];
+
+    const existing = byE164.get(e164);
+    if (existing) {
+      existing.count += countNum;
+      for (const s of rawSources) {
+        if (!existing.sources.includes(s)) existing.sources.push(s);
+      }
+    } else {
+      byE164.set(e164, {
+        number,
+        e164,
+        count: countNum,
+        sources: Array.from(new Set(rawSources)),
+      });
+    }
+  }
+  return Array.from(byE164.values()).sort((a, b) => b.count - a.count);
+}
+
+interface SanitizedHistoricalArea {
+  area: string;
+  neighborhoodName: string;
+  count: number;
+  lastSeenText: string;
+}
+
+function sanitizeHistoricalAreas(raw: unknown): SanitizedHistoricalArea[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, SanitizedHistoricalArea>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const area = String(obj.area ?? '').trim().slice(0, 120);
+    if (!area) continue;
+    const neighborhoodName = String(obj.neighborhoodName ?? obj.neighborhood_name ?? '').trim().slice(0, 120);
+    const count = Math.max(1, Math.min(999, Math.floor(Number(obj.count) || 1)));
+    const lastSeenText = String(obj.lastSeenText ?? obj.last_seen_text ?? '').trim().slice(0, 60);
+    const key = area.toLowerCase();
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.count += count;
+      if (!existing.neighborhoodName && neighborhoodName) existing.neighborhoodName = neighborhoodName;
+      if (!existing.lastSeenText && lastSeenText) existing.lastSeenText = lastSeenText;
+    } else {
+      byKey.set(key, { area, neighborhoodName, count, lastSeenText });
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+function runInBackground(task: Promise<unknown>): void {
+  try {
+    if (typeof EdgeRuntime !== 'undefined' && typeof EdgeRuntime?.waitUntil === 'function') {
+      EdgeRuntime.waitUntil(
+        task.catch((err) => console.error('[ingest-raw-post] background task failed', err)),
+      );
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  task.catch((err) => console.error('[ingest-raw-post] background task failed', err));
+}
+
+async function classifyRunPendingPosts(
+  adminClient: AdminClient,
+  openAiKey: string,
+  mmRunId: string,
+): Promise<void> {
+  if (!openAiKey || !mmRunId) return;
+  for (let pass = 0; pass < 4; pass++) {
+    const res = await runAiClassificationEngine(adminClient, openAiKey, {
+      mode: 'next_pending',
+      limit: 50,
+      section: 'All Posts',
+      filters: { mm_run_id: mmRunId },
+      claimedBy: null,
+      claimSource: 'auto',
+    });
+    if (res.noPending || res.failedBatches > 0 || res.analyzed === 0) {
+      break;
+    }
+  }
+}
+
 Deno.serve(async (req: Request) => {
   const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
     allowHeaders: 'authorization, x-client-info, apikey, content-type, x-api-key',
@@ -119,7 +250,7 @@ Deno.serve(async (req: Request) => {
 
   const ipLimited = await enforceRateLimit(
     null,
-    { bucket: `ingest:ip:${getClientIpKey(req)}`, maxRequests: 120, windowSeconds: 60 },
+    { bucket: `ingest:ip:${getClientIpKey(req)}`, maxRequests: 360, windowSeconds: 60 },
     corsHeaders,
   );
   if (ipLimited) return ipLimited;
@@ -142,7 +273,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: settingsRow, error: settingsErr } = await adminClient
     .from('settings')
-    .select('ingest_api_key_hash, included_keywords')
+    .select('ingest_api_key_hash, included_keywords, ai_auto_enabled, ai_auto_consecutive_failures')
     .eq('id', 1)
     .single();
 
@@ -157,10 +288,24 @@ Deno.serve(async (req: Request) => {
 
   const rateLimited = await enforceRateLimit(
     { rpc: async (name, args) => await adminClient.rpc(name, args) },
-    { bucket: 'ingest:global', maxRequests: 60, windowSeconds: 60 },
+    { bucket: 'ingest:global', maxRequests: 300, windowSeconds: 60 },
     corsHeaders,
   );
   if (rateLimited) return rateLimited;
+
+  const openAiKey = Deno.env.get('OPENAI_API_KEY') ?? '';
+  const aiActive = Boolean(
+    settingsRow.ai_auto_enabled &&
+      (settingsRow.ai_auto_consecutive_failures ?? 0) < 5 &&
+      openAiKey,
+  );
+  const aiDisabledReason = !settingsRow.ai_auto_enabled
+    ? 'auto_ai_disabled'
+    : (settingsRow.ai_auto_consecutive_failures ?? 0) >= 5
+      ? 'ai_circuit_breaker'
+      : !openAiKey
+        ? 'missing_openai_key'
+        : null;
 
   let payload: unknown;
   try {
@@ -273,6 +418,226 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  // Handle M&M's extension Qualified queue polling (AI progress + Qualified posts needing detail/profile check)
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    String((payload as Record<string, unknown>).event ?? '').trim() === 'check_qualified_queue'
+  ) {
+    const body = payload as Record<string, unknown>;
+    const runIdInput = String(body.runId ?? body.run_id ?? '').trim();
+    if (!runIdInput) {
+      return json({ error: 'runId is required for check_qualified_queue' }, 400);
+    }
+
+    const claimLimit = Math.max(1, Math.min(25, Math.floor(Number(body.limit ?? 10) || 10)));
+
+    const { data: pendingAiRows, error: pendingAiErr } = await adminClient
+      .from('raw_posts')
+      .select('id, post_text')
+      .eq('mm_run_id', runIdInput)
+      .eq('status', 'New')
+      .eq('duplicate_detected', false)
+      .eq('section', 'All Posts')
+      .limit(200);
+
+    if (pendingAiErr) {
+      return json({ error: pendingAiErr.message }, 500);
+    }
+
+    const eligiblePendingIds = (pendingAiRows ?? [])
+      .filter((row) => String(row.post_text ?? '').trim().length >= 20)
+      .map((row) => Number(row.id));
+
+    if (aiActive && eligiblePendingIds.length > 0) {
+      const { data: activeClaims } = await adminClient
+        .from('raw_post_ai_claims')
+        .select('post_id')
+        .in('post_id', eligiblePendingIds)
+        .gte('expires_at', new Date().toISOString());
+
+      const claimedSet = new Set((activeClaims ?? []).map((c) => Number(c.post_id)));
+      const hasUnclaimed = eligiblePendingIds.some((id) => !claimedSet.has(id));
+      if (hasUnclaimed) {
+        runInBackground(classifyRunPendingPosts(adminClient, openAiKey, runIdInput));
+      }
+    }
+
+    const { data: qualifiedRows, error: qualifiedErr } = await adminClient
+      .from('raw_posts')
+      .select(
+        'id, post_link, canonical_post_id, name, area, neighborhood_name, post_text, post_images, status, section, enrichment_status',
+      )
+      .eq('mm_run_id', runIdInput)
+      .eq('status', 'Qualified')
+      .eq('duplicate_detected', false)
+      .neq('section', 'Duplicate')
+      .eq('enrichment_status', 'pending')
+      .order('id', { ascending: true })
+      .limit(claimLimit);
+
+    if (qualifiedErr) {
+      return json({ error: qualifiedErr.message }, 500);
+    }
+
+    const leads = (qualifiedRows ?? []).map((row) => ({
+      rawPostId: row.id,
+      postLink: row.post_link,
+      postId: row.canonical_post_id || '',
+      name: row.name || '',
+      area: row.area || '',
+      neighborhoodName: row.neighborhood_name || '',
+      postText: row.post_text || '',
+      postImages: Array.isArray(row.post_images) ? row.post_images : [],
+      status: row.status,
+      section: row.section,
+    }));
+
+    const pendingAiCount = aiActive ? eligiblePendingIds.length : 0;
+    return json({
+      ok: true,
+      event: 'check_qualified_queue',
+      runId: runIdInput,
+      aiEnabled: aiActive,
+      aiDisabledReason,
+      pendingAiCount,
+      done: !aiActive || pendingAiCount === 0,
+      leads,
+    });
+  }
+
+  // Handle M&M's extension enrichment submission (full post text, images, neighborhood, profile link, phones & historical areas)
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload) &&
+    String((payload as Record<string, unknown>).event ?? '').trim() === 'submit_qualified_enrichment'
+  ) {
+    const body = payload as Record<string, unknown>;
+    const rawPostIdNum = Number(body.rawPostId ?? body.raw_post_id ?? 0);
+    const postLinkInput = String(body.postLink ?? body.post_link ?? '').trim();
+    const rawStatus = String(body.enrichmentStatus ?? body.enrichment_status ?? 'completed').trim();
+    const allowedStatuses = new Set(['completed', 'missing_post', 'failed', 'skipped']);
+    const enrichmentStatus = allowedStatuses.has(rawStatus) ? rawStatus : 'completed';
+
+    if (!rawPostIdNum && !postLinkInput) {
+      return json({ error: 'rawPostId or postLink is required for submit_qualified_enrichment' }, 400);
+    }
+
+    let existingQuery = adminClient
+      .from('raw_posts')
+      .select(
+        'id, post_link, post_text, area, neighborhood_name, post_images, author_profile_url, section, section_changed_by_name, enrichment_status',
+      );
+    existingQuery = rawPostIdNum > 0
+      ? existingQuery.eq('id', rawPostIdNum)
+      : existingQuery.eq('post_link', postLinkInput);
+
+    const { data: existingRow, error: fetchErr } = await existingQuery.maybeSingle();
+    if (fetchErr) {
+      return json({ error: fetchErr.message }, 500);
+    }
+    if (!existingRow) {
+      return json({ ok: true, event: 'submit_qualified_enrichment', matched: false });
+    }
+
+    const nowIso = new Date().toISOString();
+    const enrichmentError = String(body.enrichmentError ?? body.enrichment_error ?? '').trim() || null;
+    const updatePatch: Record<string, unknown> = {
+      enrichment_status: enrichmentStatus,
+      enrichment_error: enrichmentStatus === 'completed' ? null : enrichmentError,
+      enriched_at: nowIso,
+    };
+
+    let movedBackToAllPosts = false;
+    let nextSection = existingRow.section;
+
+    if (enrichmentStatus === 'completed') {
+      const existingText = String(existingRow.post_text ?? '').trim();
+      const incomingText = String(body.postText ?? body.post_text ?? '').trim();
+      const existingLooksTruncated = existingText.includes('\u2026') || /\.\.\.$/.test(existingText);
+      if (incomingText && (!existingText || existingLooksTruncated || incomingText.length > existingText.length)) {
+        updatePatch.post_text = incomingText;
+      }
+
+      const existingArea = String(existingRow.area ?? '').trim();
+      const incomingArea = String(body.area ?? '').trim();
+      if (
+        incomingArea &&
+        (!existingArea || STATE_SUFFIX_RE.test(incomingArea) || !STATE_SUFFIX_RE.test(existingArea))
+      ) {
+        updatePatch.area = incomingArea;
+      }
+
+      const incomingNeighborhood = String(
+        body.neighborhoodName ?? body.neighborhood_name ?? '',
+      ).trim();
+      if (incomingNeighborhood) {
+        updatePatch.neighborhood_name = incomingNeighborhood;
+      }
+
+      const mergedImages = normalizeImageList([
+        ...(Array.isArray(existingRow.post_images) ? existingRow.post_images : []),
+        ...(Array.isArray(body.postImages)
+          ? body.postImages
+          : Array.isArray(body.post_images)
+            ? body.post_images
+            : []),
+      ]);
+      updatePatch.post_images = mergedImages;
+
+      const canonicalProfile = canonicalizeProfileUrl(
+        body.authorProfileUrl ?? body.author_profile_url,
+      );
+      if (canonicalProfile) {
+        updatePatch.author_profile_url = canonicalProfile;
+      }
+
+      const sanitizedPhones = sanitizeProfilePhones(
+        body.profilePhoneNumbers ?? body.profile_phone_numbers,
+      );
+      const sanitizedHistorical = sanitizeHistoricalAreas(
+        body.historicalAreas ?? body.historical_areas,
+      );
+      updatePatch.profile_phone_numbers = sanitizedPhones;
+      updatePatch.historical_areas = sanitizedHistorical;
+      updatePatch.profile_posts_scanned = toFiniteCount(
+        body.profilePostsScanned ?? body.profile_posts_scanned,
+      );
+
+      if (
+        existingRow.section === 'Number Not Found' &&
+        existingRow.section_changed_by_name === 'System (AI · incomplete name, no phone)' &&
+        sanitizedPhones.length > 0
+      ) {
+        updatePatch.section = 'All Posts';
+        updatePatch.section_changed_by_name = 'System (profile enrichment · phone found)';
+        nextSection = 'All Posts';
+        movedBackToAllPosts = true;
+      }
+    }
+
+    const { error: updateErr } = await adminClient
+      .from('raw_posts')
+      .update(updatePatch)
+      .eq('id', existingRow.id);
+
+    if (updateErr) {
+      return json({ error: updateErr.message }, 500);
+    }
+
+    return json({
+      ok: true,
+      event: 'submit_qualified_enrichment',
+      matched: true,
+      rawPostId: existingRow.id,
+      enrichmentStatus,
+      section: nextSection,
+      movedBackToAllPosts,
+    });
+  }
+
   const requestBody = payload && typeof payload === 'object' && !Array.isArray(payload)
     ? payload as Record<string, unknown>
     : null;
@@ -297,6 +662,8 @@ Deno.serve(async (req: Request) => {
   };
 
   const keywords = Array.isArray(settingsRow.included_keywords) ? settingsRow.included_keywords : [];
+  const batchRunId = String(requestBody?.runId ?? requestBody?.run_id ?? '').trim();
+  const batchRunIds = new Set<string>();
   const nowIso = new Date().toISOString();
   const indexes: number[] = [];
   const rows = [];
@@ -319,11 +686,19 @@ Deno.serve(async (req: Request) => {
     const rawKeyword = String(
       item.included_keyword ?? item.includedKeyword ?? item.matchedKeywords ?? '',
     ).trim();
+    const itemRunId = String(item.run_id ?? item.runId ?? batchRunId).trim();
+    const itemNeighborhood = String(
+      item.neighborhood_name ?? item.neighborhoodName ?? '',
+    ).trim();
+    if (itemRunId) {
+      batchRunIds.add(itemRunId);
+    }
 
     indexes.push(index);
     rows.push({
       name: String(item.name ?? '').trim(),
       area: String(item.area ?? '').trim(),
+      neighborhood_name: itemNeighborhood || null,
       post_text: postText,
       post_link: postLink,
       post_images: normalizeImageList(item.post_images ?? item.postImages),
@@ -332,6 +707,7 @@ Deno.serve(async (req: Request) => {
       included_keyword: rawKeyword || matchKeyword(postText, keywords),
       account: String(item.account ?? item.accountUsed ?? '').trim(),
       account_area: String(item.account_area ?? item.accountArea ?? '').trim(),
+      mm_run_id: itemRunId || null,
     });
   }
 
@@ -369,6 +745,13 @@ Deno.serve(async (req: Request) => {
   }
 
   const inserted = results.filter((result) => result.status === 'inserted');
+  const hasNewEligible = inserted.some((result) => !result.duplicate_detected);
+  if (aiActive && hasNewEligible && batchRunIds.size > 0) {
+    for (const runIdToClassify of batchRunIds) {
+      runInBackground(classifyRunPendingPosts(adminClient, openAiKey, runIdToClassify));
+    }
+  }
+
   return json({
     ok: true,
     received: rawItems.length,

@@ -38,10 +38,33 @@ export interface RawPostPhoneCandidate {
   fullName: string;
   age: number | null;
   livesIn: string;
+  currentAddress?: string | null;
   profileUrl: string | null;
   matchConfidence: number | null;
   mostLikely: boolean;
   phones: RawPostWirelessPhone[];
+}
+
+export type EnrichmentStatus =
+  | 'not_applicable'
+  | 'pending'
+  | 'completed'
+  | 'missing_post'
+  | 'failed'
+  | 'skipped';
+
+export interface RawPostProfilePhone {
+  number: string;
+  e164: string;
+  count: number;
+  sources: string[];
+}
+
+export interface RawPostHistoricalArea {
+  area: string;
+  neighborhoodName: string;
+  count: number;
+  lastSeenText: string;
 }
 
 export interface DuplicateSnapshot {
@@ -125,6 +148,15 @@ export interface RawPost {
   phone_lookup_results: RawPostPhoneCandidate[];
   phone_lookup_at: string | null;
   phone_lookup_error: string | null;
+  mm_run_id: string | null;
+  neighborhood_name: string | null;
+  author_profile_url: string | null;
+  enrichment_status: EnrichmentStatus;
+  enrichment_error: string | null;
+  enriched_at: string | null;
+  profile_phone_numbers: RawPostProfilePhone[];
+  historical_areas: RawPostHistoricalArea[];
+  profile_posts_scanned: number;
   created_at: string;
   updated_at: string;
 }

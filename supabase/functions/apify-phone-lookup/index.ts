@@ -8,12 +8,23 @@ import {
 import {
   ApifyPlanError,
   MAX_POST_IDS_PER_LOOKUP,
+  MY_ACTOR_MAX_TARGETS_PER_RUN,
   buildActorRunInput,
+  buildMyActorRunInput,
   buildTruePeopleSearchQuery,
+  classifyMyActorLogForTarget,
+  filterDatasetItemsForTarget,
+  isCustomMyActor,
   normalizeActorSlug,
   parseApifyPersonResults,
   type RawPostPhoneCandidate,
 } from './helpers.ts';
+
+type AdminClient = ReturnType<typeof createClient>;
+
+const MAX_EDGE_BUDGET_MS = 120_000;
+const MIN_START_BUDGET_MS = 20_000;
+const MIN_RETRY_BUDGET_MS = 38_000;
 
 function jsonResponse(
   data: unknown,
@@ -36,6 +47,20 @@ interface RawPostLookupRow {
   duplicate_detected: boolean;
 }
 
+interface QueuedLookupItem {
+  row: RawPostLookupRow;
+  query: string;
+  cleanName: string;
+  location: string;
+}
+
+interface TargetGroup {
+  key: string;
+  cleanName: string;
+  location: string;
+  items: QueuedLookupItem[];
+}
+
 interface LookupOutcome {
   id: number;
   phone_lookup_status: 'found' | 'not_found' | 'error';
@@ -45,6 +70,17 @@ interface LookupOutcome {
   section: string;
   movedToNotFound: boolean;
   wirelessCount: number;
+  phoneCount: number;
+}
+
+interface ApifyRunResult {
+  runId: string;
+  runStatus: string;
+  statusMsg: string;
+  usageTotalUsd: number | undefined;
+  datasetItems: unknown[];
+  firstKeys: string;
+  durationMs: number;
 }
 
 function parseApifyErrorText(errText: string, fallbackStatus: number): string {
@@ -58,16 +94,57 @@ function parseApifyErrorText(errText: string, fallbackStatus: number): string {
   return msg;
 }
 
-async function runSingleApifyLookupAttempt(
-  postId: number,
+function remainingBudgetMs(requestStartedMs: number): number {
+  return Math.max(0, MAX_EDGE_BUDGET_MS - (Date.now() - requestStartedMs));
+}
+
+async function fetchApifyRunLog(runId: string, apifyToken: string): Promise<string> {
+  if (!runId || runId === 'unknown') return '';
+  try {
+    const logResp = await fetch(`https://api.apify.com/v2/logs/${runId}`, {
+      headers: { Authorization: `Bearer ${apifyToken}` },
+    });
+    if (!logResp.ok) return '';
+    return await logResp.text();
+  } catch {
+    return '';
+  }
+}
+
+function tailLogLines(rawLog: string): string {
+  if (!rawLog) return '';
+  return rawLog
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(-15)
+    .join(' | ')
+    .slice(0, 1200);
+}
+
+async function abortApifyRunBestEffort(runId: string, apifyToken: string): Promise<void> {
+  if (!runId || runId === 'unknown') return;
+  try {
+    await fetch(`https://api.apify.com/v2/actor-runs/${runId}/abort`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apifyToken}` },
+    });
+  } catch {
+    // Ignore abort failures
+  }
+}
+
+async function runApifyActorRun(
+  logLabel: string,
   actorSlug: string,
   apifyToken: string,
-  query: string,
-  expectedName: string,
-  expectedLocation: string,
-): Promise<RawPostPhoneCandidate[]> {
+  runInput: Record<string, unknown>,
+  requestStartedMs: number,
+): Promise<ApifyRunResult> {
   const startedMs = Date.now();
-  const runEndpoint = `https://api.apify.com/v2/acts/${actorSlug}/runs?waitForFinish=90`;
+  const initialRemainingMs = remainingBudgetMs(requestStartedMs);
+  const initialWaitSecs = Math.min(85, Math.max(10, Math.floor((initialRemainingMs - 5_000) / 1000)));
+  const runEndpoint = `https://api.apify.com/v2/acts/${actorSlug}/runs?waitForFinish=${initialWaitSecs}`;
 
   const runResponse = await fetch(runEndpoint, {
     method: 'POST',
@@ -75,14 +152,14 @@ async function runSingleApifyLookupAttempt(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apifyToken}`,
     },
-    body: JSON.stringify(buildActorRunInput(actorSlug, query)),
+    body: JSON.stringify(runInput),
   });
 
   if (!runResponse.ok) {
     const errText = await runResponse.text().catch(() => '');
     const msg = parseApifyErrorText(errText, runResponse.status);
     console.warn(
-      `[apify-phone-lookup] postId=${postId} runHttp=${runResponse.status} err=${JSON.stringify(msg)}`,
+      `[apify-phone-lookup] ${logLabel} runHttp=${runResponse.status} err=${JSON.stringify(msg)}`,
     );
     if (
       runResponse.status === 401 ||
@@ -109,11 +186,20 @@ async function runSingleApifyLookupAttempt(
   const runId = run?.id ?? 'unknown';
   let runStatus = run?.status ?? 'UNKNOWN';
 
-  // scrapeunblocker on Apify Free Plan loads ~3 pages/min, so poll if still running past 90s.
-  for (let poll = 0; poll < 2 && runId !== 'unknown' && (runStatus === 'RUNNING' || runStatus === 'READY'); poll++) {
-    const pollResp = await fetch(`https://api.apify.com/v2/actor-runs/${runId}?waitForFinish=60`, {
-      headers: { Authorization: `Bearer ${apifyToken}` },
-    });
+  // Poll within remaining Edge Function wall-clock budget if still running.
+  while (
+    runId !== 'unknown' &&
+    (runStatus === 'RUNNING' || runStatus === 'READY') &&
+    remainingBudgetMs(requestStartedMs) > 15_000
+  ) {
+    const pollWaitSecs = Math.min(
+      35,
+      Math.max(5, Math.floor((remainingBudgetMs(requestStartedMs) - 8_000) / 1000)),
+    );
+    const pollResp = await fetch(
+      `https://api.apify.com/v2/actor-runs/${runId}?waitForFinish=${pollWaitSecs}`,
+      { headers: { Authorization: `Bearer ${apifyToken}` } },
+    );
     if (!pollResp.ok) break;
     const pollEnv = (await pollResp.json().catch(() => null)) as typeof runEnvelope;
     if (!pollEnv?.data) break;
@@ -124,12 +210,17 @@ async function runSingleApifyLookupAttempt(
   const statusMsg = typeof run?.statusMessage === 'string' ? run.statusMessage.trim() : '';
   const datasetId = run?.defaultDatasetId ?? '';
 
+  if (runStatus === 'RUNNING' || runStatus === 'READY') {
+    await abortApifyRunBestEffort(runId, apifyToken);
+    throw new Error(`Apify run timed out before finishing (${runStatus}); please retry.`);
+  }
+
   if (runStatus !== 'SUCCEEDED' || !datasetId) {
     const reason = statusMsg
       ? `Apify run ${runStatus}: ${statusMsg}`
       : `Apify run finished with status ${runStatus}`;
     console.warn(
-      `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} durationMs=${Date.now() - startedMs}`,
+      `[apify-phone-lookup] ${logLabel} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} durationMs=${Date.now() - startedMs}`,
     );
     if (/usage|limit|credit|billing|quota|balance|exceeded|free/i.test(reason)) {
       throw new ApifyPlanError(reason);
@@ -146,50 +237,354 @@ async function runSingleApifyLookupAttempt(
     const errText = await datasetResp.text().catch(() => '');
     const msg = parseApifyErrorText(errText, datasetResp.status);
     console.warn(
-      `[apify-phone-lookup] postId=${postId} runId=${runId} datasetHttp=${datasetResp.status} err=${JSON.stringify(msg)}`,
+      `[apify-phone-lookup] ${logLabel} runId=${runId} datasetHttp=${datasetResp.status} err=${JSON.stringify(msg)}`,
     );
     throw new Error(msg);
   }
 
-  const datasetItems = await datasetResp.json();
-  const itemCount = Array.isArray(datasetItems) ? datasetItems.length : 0;
+  const rawDataset = await datasetResp.json();
+  const datasetItems = Array.isArray(rawDataset) ? rawDataset : [];
   const firstKeys =
-    Array.isArray(datasetItems) &&
     datasetItems[0] &&
     typeof datasetItems[0] === 'object' &&
     !Array.isArray(datasetItems[0])
       ? Object.keys(datasetItems[0] as Record<string, unknown>).slice(0, 12).join(',')
       : '';
 
-  const candidates = parseApifyPersonResults(datasetItems, {
+  return {
+    runId,
+    runStatus,
+    statusMsg,
+    usageTotalUsd: run?.usageTotalUsd,
+    datasetItems,
+    firstKeys,
+    durationMs: Date.now() - startedMs,
+  };
+}
+
+async function persistTargetGroupOutcome(
+  db: AdminClient,
+  group: TargetGroup,
+  candidates: RawPostPhoneCandidate[] | null,
+  errorMsg: string | null,
+  outcomes: LookupOutcome[],
+  counters: { found: number; notFound: number; errors: number },
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const postIds = group.items.map((item) => item.row.id);
+
+  if (errorMsg) {
+    const truncated = errorMsg.slice(0, 500);
+    await db
+      .from('raw_posts')
+      .update({
+        phone_lookup_status: 'error',
+        phone_lookup_at: nowIso,
+        phone_lookup_error: truncated,
+      })
+      .in('id', postIds);
+
+    for (const item of group.items) {
+      counters.errors++;
+      outcomes.push({
+        id: item.row.id,
+        phone_lookup_status: 'error',
+        phone_lookup_results: [],
+        phone_lookup_at: nowIso,
+        phone_lookup_error: truncated,
+        section: item.row.section,
+        movedToNotFound: false,
+        wirelessCount: 0,
+        phoneCount: 0,
+      });
+    }
+    return;
+  }
+
+  const safeCandidates = candidates ?? [];
+  const phoneCount = safeCandidates.reduce((acc, c) => acc + c.phones.length, 0);
+  const wirelessCount = safeCandidates.reduce(
+    (acc, c) =>
+      acc + c.phones.filter((ph) => /wireless|mobile|cell/i.test(ph.type)).length,
+    0,
+  );
+
+  if (phoneCount > 0) {
+    await db
+      .from('raw_posts')
+      .update({
+        phone_lookup_status: 'found',
+        phone_lookup_results: safeCandidates,
+        phone_lookup_at: nowIso,
+        phone_lookup_error: null,
+      })
+      .in('id', postIds);
+
+    for (const item of group.items) {
+      counters.found++;
+      outcomes.push({
+        id: item.row.id,
+        phone_lookup_status: 'found',
+        phone_lookup_results: safeCandidates,
+        phone_lookup_at: nowIso,
+        phone_lookup_error: null,
+        section: item.row.section,
+        movedToNotFound: false,
+        wirelessCount,
+        phoneCount,
+      });
+    }
+    return;
+  }
+
+  await db
+    .from('raw_posts')
+    .update({
+      phone_lookup_status: 'not_found',
+      phone_lookup_results: [],
+      phone_lookup_at: nowIso,
+      phone_lookup_error: null,
+    })
+    .in('id', postIds);
+
+  for (const item of group.items) {
+    counters.notFound++;
+    outcomes.push({
+      id: item.row.id,
+      phone_lookup_status: 'not_found',
+      phone_lookup_results: [],
+      phone_lookup_at: nowIso,
+      phone_lookup_error: null,
+      section: item.row.section,
+      movedToNotFound: false,
+      wirelessCount: 0,
+      phoneCount: 0,
+    });
+  }
+}
+
+function evaluateMyActorTarget(
+  datasetItems: unknown[],
+  rawLog: string,
+  group: TargetGroup,
+): {
+  candidates: RawPostPhoneCandidate[];
+  error: Error | null;
+  retryable: boolean;
+} {
+  const targetItems = filterDatasetItemsForTarget(datasetItems, group.cleanName, group.location);
+  try {
+    const candidates = parseApifyPersonResults(targetItems, {
+      expectedName: group.cleanName,
+      expectedLocation: group.location,
+      includeAllPhoneTypes: true,
+      maxCandidates: 5,
+    });
+    const phoneCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
+
+    if (phoneCount === 0 && rawLog) {
+      const logCheck = classifyMyActorLogForTarget(rawLog, group.cleanName);
+      if (logCheck.kind === 'fatal_plan_error') {
+        return { candidates: [], error: new ApifyPlanError(logCheck.reason), retryable: false };
+      }
+      if (logCheck.kind === 'fatal_error') {
+        return { candidates: [], error: new Error(logCheck.reason), retryable: false };
+      }
+      if (logCheck.kind === 'retryable_error') {
+        return { candidates: [], error: new Error(logCheck.reason), retryable: true };
+      }
+    }
+
+    return { candidates, error: null, retryable: false };
+  } catch (err) {
+    const error = err instanceof Error ? err : new Error('Apify lookup failed');
+    const retryable =
+      !(error instanceof ApifyPlanError) &&
+      /placeholder 555-01xx|unrelated profile\(s\)/i.test(error.message);
+    return { candidates: [], error, retryable };
+  }
+}
+
+async function runCustomActorBatches(
+  db: AdminClient,
+  actorSlug: string,
+  apifyToken: string,
+  queue: QueuedLookupItem[],
+  requestStartedMs: number,
+  outcomes: LookupOutcome[],
+  counters: { found: number; notFound: number; errors: number },
+): Promise<{ fatalError: string | null; partialBudgetMsg: string | null }> {
+  const groupMap = new Map<string, TargetGroup>();
+  for (const item of queue) {
+    const key = `${item.cleanName.toLowerCase()}|${item.location.toLowerCase()}`;
+    const existing = groupMap.get(key);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      groupMap.set(key, {
+        key,
+        cleanName: item.cleanName,
+        location: item.location,
+        items: [item],
+      });
+    }
+  }
+
+  const groups = Array.from(groupMap.values());
+  let fatalError: string | null = null;
+  let partialBudgetMsg: string | null = null;
+
+  for (let i = 0; i < groups.length; i += MY_ACTOR_MAX_TARGETS_PER_RUN) {
+    if (fatalError) break;
+    if (remainingBudgetMs(requestStartedMs) < MIN_START_BUDGET_MS) {
+      partialBudgetMsg = `Processed ${outcomes.length} of ${queue.length} posts before request timeout guard; run the remaining posts next.`;
+      break;
+    }
+
+    const batch = groups.slice(i, i + MY_ACTOR_MAX_TARGETS_PER_RUN);
+    const batchLabel = `postIds=${batch.flatMap((g) => g.items.map((it) => it.row.id)).join(',')}`;
+
+    let runResult: ApifyRunResult;
+    try {
+      runResult = await runApifyActorRun(
+        batchLabel,
+        actorSlug,
+        apifyToken,
+        buildMyActorRunInput(batch.map((g) => ({ cleanName: g.cleanName, location: g.location }))),
+        requestStartedMs,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Apify lookup failed';
+      if (err instanceof ApifyPlanError && !fatalError) {
+        fatalError = msg;
+      }
+      for (const group of batch) {
+        await persistTargetGroupOutcome(db, group, null, msg, outcomes, counters);
+      }
+      continue;
+    }
+
+    const prelimEvaluations = batch.map((group) => ({
+      group,
+      eval: evaluateMyActorTarget(runResult.datasetItems, '', group),
+    }));
+
+    const needsRunLog = prelimEvaluations.some(
+      ({ eval: ev }) => ev.error === null && ev.candidates.length === 0,
+    );
+    const rawLog = needsRunLog ? await fetchApifyRunLog(runResult.runId, apifyToken) : '';
+    const finalEvaluations = needsRunLog
+      ? batch.map((group) => ({
+          group,
+          eval: evaluateMyActorTarget(runResult.datasetItems, rawLog, group),
+        }))
+      : prelimEvaluations;
+
+    const totalCandidates = finalEvaluations.reduce(
+      (sum, entry) => sum + entry.eval.candidates.length,
+      0,
+    );
+    const totalPhones = finalEvaluations.reduce(
+      (sum, entry) => sum + entry.eval.candidates.reduce((s, c) => s + c.phones.length, 0),
+      0,
+    );
+
+    console.info(
+      `[apify-phone-lookup] ${batchLabel} actor=${actorSlug} runId=${runResult.runId} runStatus=${runResult.runStatus} targets=${batch.length} rawItems=${runResult.datasetItems.length} candidates=${totalCandidates} phones=${totalPhones} usageUsd=${runResult.usageTotalUsd ?? 'na'} durationMs=${runResult.durationMs} firstKeys=${runResult.firstKeys} logTail=${JSON.stringify(tailLogLines(rawLog))}`,
+    );
+
+    for (const entry of finalEvaluations) {
+      if (fatalError) {
+        await persistTargetGroupOutcome(db, entry.group, null, fatalError, outcomes, counters);
+        continue;
+      }
+
+      let activeEval = entry.eval;
+
+      if (activeEval.retryable && remainingBudgetMs(requestStartedMs) >= MIN_RETRY_BUDGET_MS) {
+        const retryLabel = `retry postIds=${entry.group.items.map((it) => it.row.id).join(',')}`;
+        console.warn(
+          `[apify-phone-lookup] ${retryLabel} retrying after recoverable actor output: ${activeEval.error?.message ?? 'unknown'}`,
+        );
+        try {
+          const retryRun = await runApifyActorRun(
+            retryLabel,
+            actorSlug,
+            apifyToken,
+            buildMyActorRunInput([{ cleanName: entry.group.cleanName, location: entry.group.location }]),
+            requestStartedMs,
+          );
+          const retryPrelim = evaluateMyActorTarget(retryRun.datasetItems, '', entry.group);
+          const retryNeedsLog =
+            retryPrelim.error === null && retryPrelim.candidates.length === 0;
+          const retryLog = retryNeedsLog
+            ? await fetchApifyRunLog(retryRun.runId, apifyToken)
+            : '';
+          activeEval = retryNeedsLog
+            ? evaluateMyActorTarget(retryRun.datasetItems, retryLog, entry.group)
+            : retryPrelim;
+        } catch (retryErr) {
+          const retryError = retryErr instanceof Error ? retryErr : new Error('Apify retry failed');
+          activeEval = { candidates: [], error: retryError, retryable: false };
+        }
+      }
+
+      if (activeEval.error) {
+        if (activeEval.error instanceof ApifyPlanError && !fatalError) {
+          fatalError = activeEval.error.message;
+        }
+        await persistTargetGroupOutcome(
+          db,
+          entry.group,
+          null,
+          activeEval.error.message,
+          outcomes,
+          counters,
+        );
+      } else {
+        await persistTargetGroupOutcome(
+          db,
+          entry.group,
+          activeEval.candidates,
+          null,
+          outcomes,
+          counters,
+        );
+      }
+    }
+  }
+
+  return { fatalError, partialBudgetMsg };
+}
+
+async function runLegacyActorLookupAttempt(
+  postId: number,
+  actorSlug: string,
+  apifyToken: string,
+  query: string,
+  expectedName: string,
+  expectedLocation: string,
+  requestStartedMs: number,
+): Promise<RawPostPhoneCandidate[]> {
+  const runResult = await runApifyActorRun(
+    `postId=${postId}`,
+    actorSlug,
+    apifyToken,
+    buildActorRunInput(actorSlug, query),
+    requestStartedMs,
+  );
+
+  const candidates = parseApifyPersonResults(runResult.datasetItems, {
     expectedName,
     expectedLocation,
   });
   const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
 
-  let logTail = '';
-  if (wirelessCount === 0 && runId !== 'unknown') {
-    try {
-      const logResp = await fetch(`https://api.apify.com/v2/logs/${runId}`, {
-        headers: { Authorization: `Bearer ${apifyToken}` },
-      });
-      if (logResp.ok) {
-        const rawLog = await logResp.text();
-        logTail = rawLog
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .slice(-15)
-          .join(' | ')
-          .slice(0, 1200);
-      }
-    } catch {
-      // Ignore log fetch failures
-    }
-  }
+  const rawLog = wirelessCount === 0 ? await fetchApifyRunLog(runResult.runId, apifyToken) : '';
+  const logTail = tailLogLines(rawLog);
 
   console.info(
-    `[apify-phone-lookup] postId=${postId} runId=${runId} runStatus=${runStatus} statusMsg=${JSON.stringify(statusMsg)} rawItems=${itemCount} candidates=${candidates.length} wireless=${wirelessCount} usageUsd=${run?.usageTotalUsd ?? 'na'} durationMs=${Date.now() - startedMs} firstKeys=${firstKeys} logTail=${JSON.stringify(logTail)}`,
+    `[apify-phone-lookup] postId=${postId} runId=${runResult.runId} runStatus=${runResult.runStatus} statusMsg=${JSON.stringify(runResult.statusMsg)} rawItems=${runResult.datasetItems.length} candidates=${candidates.length} wireless=${wirelessCount} usageUsd=${runResult.usageTotalUsd ?? 'na'} durationMs=${runResult.durationMs} firstKeys=${runResult.firstKeys} logTail=${JSON.stringify(logTail)}`,
   );
 
   if (wirelessCount === 0 && logTail) {
@@ -208,34 +603,40 @@ async function runSingleApifyLookupAttempt(
   return candidates;
 }
 
-async function runSingleApifyLookup(
+async function runLegacyActorLookup(
   postId: number,
   actorSlug: string,
   apifyToken: string,
   query: string,
   expectedName: string,
   expectedLocation: string,
+  requestStartedMs: number,
 ): Promise<RawPostPhoneCandidate[]> {
   try {
-    return await runSingleApifyLookupAttempt(
+    return await runLegacyActorLookupAttempt(
       postId,
       actorSlug,
       apifyToken,
       query,
       expectedName,
       expectedLocation,
+      requestStartedMs,
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    if (/placeholder 555-01xx|unrelated profile\(s\)/i.test(msg)) {
+    if (
+      /placeholder 555-01xx|unrelated profile\(s\)/i.test(msg) &&
+      remainingBudgetMs(requestStartedMs) >= MIN_RETRY_BUDGET_MS
+    ) {
       console.warn(`[apify-phone-lookup] postId=${postId} retrying after bad actor payload: ${msg}`);
-      return await runSingleApifyLookupAttempt(
+      return await runLegacyActorLookupAttempt(
         postId,
         actorSlug,
         apifyToken,
         query,
         expectedName,
         expectedLocation,
+        requestStartedMs,
       );
     }
     throw err;
@@ -243,6 +644,7 @@ async function runSingleApifyLookup(
 }
 
 Deno.serve(async (req: Request) => {
+  const requestStartedMs = Date.now();
   const { corsHeaders, earlyResponse } = handlePreflightOrForbiddenOrigin(req, {
     allowHeaders: 'authorization, x-client-info, apikey, content-type',
   });
@@ -345,7 +747,7 @@ Deno.serve(async (req: Request) => {
 
   let skippedNotQualified = 0;
   let skippedNoLocation = 0;
-  const queue: Array<{ row: RawPostLookupRow; query: string; cleanName: string; location: string }> = [];
+  const queue: QueuedLookupItem[] = [];
 
   for (const id of postIds) {
     const row = rowMap.get(id);
@@ -380,108 +782,63 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  let found = 0;
-  let notFound = 0;
-  let errors = 0;
-  let fatalError: string | null = null;
+  const counters = { found: 0, notFound: 0, errors: 0 };
   const outcomes: LookupOutcome[] = [];
+  let fatalError: string | null = null;
+  let partialBudgetMsg: string | null = null;
 
-  const CONCURRENCY = actorSlug.startsWith('scrapeunblocker~') ? 1 : 3;
-  for (let i = 0; i < queue.length; i += CONCURRENCY) {
-    if (fatalError) break;
-    const batch = queue.slice(i, i + CONCURRENCY);
+  if (isCustomMyActor(actorSlug)) {
+    const batchOutcome = await runCustomActorBatches(
+      db,
+      actorSlug,
+      apifyToken,
+      queue,
+      requestStartedMs,
+      outcomes,
+      counters,
+    );
+    fatalError = batchOutcome.fatalError;
+    partialBudgetMsg = batchOutcome.partialBudgetMsg;
+  } else {
+    const CONCURRENCY = actorSlug.startsWith('scrapeunblocker~') ? 1 : 3;
+    for (let i = 0; i < queue.length; i += CONCURRENCY) {
+      if (fatalError) break;
+      if (remainingBudgetMs(requestStartedMs) < MIN_START_BUDGET_MS) {
+        partialBudgetMsg = `Processed ${outcomes.length} of ${queue.length} posts before request timeout guard; run the remaining posts next.`;
+        break;
+      }
 
-    await Promise.all(
-      batch.map(async ({ row, query, cleanName, location }) => {
-        if (fatalError) return;
-        const nowIso = new Date().toISOString();
-
-        try {
-          const candidates = await runSingleApifyLookup(
-            row.id,
-            actorSlug,
-            apifyToken,
-            query,
+      const batch = queue.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        batch.map(async ({ row, query, cleanName, location }) => {
+          if (fatalError) return;
+          const group: TargetGroup = {
+            key: `${cleanName.toLowerCase()}|${location.toLowerCase()}`,
             cleanName,
             location,
-          );
-          const wirelessCount = candidates.reduce((acc, c) => acc + c.phones.length, 0);
-
-          if (wirelessCount > 0) {
-            found++;
-            await db
-              .from('raw_posts')
-              .update({
-                phone_lookup_status: 'found',
-                phone_lookup_results: candidates,
-                phone_lookup_at: nowIso,
-                phone_lookup_error: null,
-              })
-              .eq('id', row.id);
-
-            outcomes.push({
-              id: row.id,
-              phone_lookup_status: 'found',
-              phone_lookup_results: candidates,
-              phone_lookup_at: nowIso,
-              phone_lookup_error: null,
-              section: row.section,
-              movedToNotFound: false,
-              wirelessCount,
-            });
-          } else {
-            notFound++;
-
-            await db
-              .from('raw_posts')
-              .update({
-                phone_lookup_status: 'not_found',
-                phone_lookup_results: [],
-                phone_lookup_at: nowIso,
-                phone_lookup_error: null,
-              })
-              .eq('id', row.id);
-
-            outcomes.push({
-              id: row.id,
-              phone_lookup_status: 'not_found',
-              phone_lookup_results: [],
-              phone_lookup_at: nowIso,
-              phone_lookup_error: null,
-              section: row.section,
-              movedToNotFound: false,
-              wirelessCount: 0,
-            });
+            items: [{ row, query, cleanName, location }],
+          };
+          try {
+            const candidates = await runLegacyActorLookup(
+              row.id,
+              actorSlug,
+              apifyToken,
+              query,
+              cleanName,
+              location,
+              requestStartedMs,
+            );
+            await persistTargetGroupOutcome(db, group, candidates, null, outcomes, counters);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Apify lookup failed';
+            if (err instanceof ApifyPlanError && !fatalError) {
+              fatalError = msg;
+            }
+            await persistTargetGroupOutcome(db, group, null, msg, outcomes, counters);
           }
-        } catch (err) {
-          errors++;
-          const msg = err instanceof Error ? err.message : 'Apify lookup failed';
-          if (err instanceof ApifyPlanError && !fatalError) {
-            fatalError = msg;
-          }
-
-          await db
-            .from('raw_posts')
-            .update({
-              phone_lookup_status: 'error',
-              phone_lookup_at: nowIso,
-              phone_lookup_error: msg.slice(0, 500),
-            })
-            .eq('id', row.id);
-
-          outcomes.push({
-            id: row.id,
-            phone_lookup_status: 'error',
-            phone_lookup_results: [],
-            phone_lookup_at: nowIso,
-            phone_lookup_error: msg.slice(0, 500),
-            section: row.section,
-            movedToNotFound: false,
-            wirelessCount: 0,
-          });
-        }
-      }),
-    );
+        }),
+      );
+    }
   }
 
   const actorName = profile.full_name || profile.email || 'Team Member';
@@ -498,12 +855,12 @@ Deno.serve(async (req: Request) => {
       actor: actorSlug,
       requested: postIds.length,
       checked: outcomes.length,
-      found,
-      not_found: notFound,
+      found: counters.found,
+      not_found: counters.notFound,
       moved_not_found: 0,
       skipped_not_qualified: skippedNotQualified,
       skipped_no_location: skippedNoLocation,
-      errors,
+      errors: counters.errors,
     },
   });
 
@@ -511,13 +868,18 @@ Deno.serve(async (req: Request) => {
     ok: !fatalError,
     actor: actorSlug,
     checked: outcomes.length,
-    found,
-    notFound,
+    found: counters.found,
+    notFound: counters.notFound,
     movedNotFound: 0,
     skippedNotQualified,
     skippedNoLocation,
-    errors,
-    error: fatalError ?? (errors > 0 && found === 0 && notFound === 0 ? outcomes[0]?.phone_lookup_error : undefined),
+    errors: counters.errors,
+    error:
+      fatalError ??
+      partialBudgetMsg ??
+      (counters.errors > 0 && counters.found === 0 && counters.notFound === 0
+        ? outcomes[0]?.phone_lookup_error
+        : undefined),
     results: outcomes,
   });
 });

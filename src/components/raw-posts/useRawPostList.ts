@@ -6,12 +6,14 @@ import type { RawPost, RawPostSection } from '../../types/database';
 export const RAW_POST_PAGE_SIZE = 200;
 
 const LIST_COLUMNS = [
-  'id', 'name', 'area', 'post_text', 'post_link', 'post_images', 'canonical_post_id',
+  'id', 'name', 'area', 'neighborhood_name', 'post_text', 'post_link', 'post_images', 'canonical_post_id',
   'canonical_post_link', 'status', 'section', 'posted_at', 'captured_at', 'included_keyword',
   'account', 'account_area', 'ai_classified_at', 'duplicate_detected', 'duplicate_match_type',
   'duplicate_reason', 'duplicate_of_post_id', 'section_changed_by', 'section_changed_by_name',
   'section_changed_at', 'previous_section', 'phone_lookup_status', 'phone_lookup_results',
-  'phone_lookup_at', 'phone_lookup_error', 'created_at', 'updated_at',
+  'phone_lookup_at', 'phone_lookup_error', 'mm_run_id', 'author_profile_url', 'enrichment_status',
+  'enrichment_error', 'enriched_at', 'profile_phone_numbers', 'historical_areas',
+  'profile_posts_scanned', 'created_at', 'updated_at',
 ].join(', ');
 
 interface RawPostPage {

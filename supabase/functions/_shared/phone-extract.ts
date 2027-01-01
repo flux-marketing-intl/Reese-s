@@ -3,9 +3,42 @@ export interface ExtractedUsPhone {
   e164: string;
 }
 
+export interface CountedUsPhone extends ExtractedUsPhone {
+  count: number;
+}
+
 const URL_RE = /https?:\/\/\S+/gi;
-const US_PHONE_IN_TEXT_RE =
-  /(?:^|[^\dA-Za-z])(?:\+?1[-.\s]?)?(?:\(([2-9]\d{2})\)|([2-9]\d{2}))[-.\s]?([2-9]\d{2})[-.\s]?(\d{4})(?=$|[^\dA-Za-z])/g;
+const PHONE_SEP = '(?:[ \\t]*[-.\\u2013\\u2014][ \\t]*|[ \\t]+)?';
+const US_PHONE_IN_TEXT_RE = new RegExp(
+  `(?:^|[^\\dA-Za-z])(?:\\+?1${PHONE_SEP})?(?:\\(([2-9]\\d{2})\\)|([2-9]\\d{2}))${PHONE_SEP}([2-9]\\d{2})${PHONE_SEP}(\\d{4})(?=$|[^\\dA-Za-z])`,
+  'g',
+);
+
+export function extractUsPhonesWithCountsFromText(text: string | null | undefined): CountedUsPhone[] {
+  if (!text) return [];
+  const scrubbed = text.replace(URL_RE, ' ');
+  const byE164 = new Map<string, CountedUsPhone>();
+
+  for (const match of scrubbed.matchAll(US_PHONE_IN_TEXT_RE)) {
+    const area = match[1] ?? match[2] ?? '';
+    const exchange = match[3] ?? '';
+    const subscriber = match[4] ?? '';
+    if (!area || !exchange || !subscriber) continue;
+    const e164 = `+1${area}${exchange}${subscriber}`;
+    const existing = byE164.get(e164);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      byE164.set(e164, {
+        number: `(${area}) ${exchange}-${subscriber}`,
+        e164,
+        count: 1,
+      });
+    }
+  }
+
+  return Array.from(byE164.values()).sort((a, b) => b.count - a.count);
+}
 
 export function extractUsPhonesFromText(text: string | null | undefined): ExtractedUsPhone[] {
   if (!text) return [];

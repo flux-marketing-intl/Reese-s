@@ -43,6 +43,11 @@ import { RAW_POST_PAGE_SIZE, useRawPostList } from '../components/raw-posts/useR
 import { ConvertLeadDialog } from '../components/raw-posts/ConvertLeadDialog';
 import { DuplicateDetailsDialog } from '../components/raw-posts/DuplicateDetailsDialog';
 import {
+  PhoneLookupCandidates,
+  formatPhoneLookupSummaryTitle,
+  summarizeLookupPhones,
+} from '../components/raw-posts/PhoneLookupCandidates';
+import {
   RAW_POST_SECTIONS,
   RAW_POST_STATUSES,
   type AiAutoStatus,
@@ -302,6 +307,15 @@ export function RawPostsPage() {
       });
     return () => controller.abort();
   }, [openIdParam, postsQuery.data?.rows]);
+
+  // Keep open drawer row synced with realtime query refreshes (e.g. Phase 2 profile enrichment)
+  useEffect(() => {
+    if (!drawerPost?.id || !postsQuery.data?.rows?.length) return;
+    const latest = postsQuery.data.rows.find((r) => r.id === drawerPost.id);
+    if (latest && latest !== drawerPost) {
+      setDrawerPost(latest);
+    }
+  }, [postsQuery.data?.rows, drawerPost]);
 
   // Linked Initial Leads & Section History for the currently open drawer post
   const linkedLeadsQuery = useQuery<InitialLead[]>({
@@ -818,7 +832,7 @@ export function RawPostsPage() {
           const notFoundCount = res.notFound ?? res.movedNotFound ?? 0;
           const parts = [
             `Checked ${res.checked ?? 0}`,
-            `${res.found ?? 0} with wireless`,
+            `${res.found ?? 0} with phones`,
             `${notFoundCount} not found`,
           ];
           if (res.skippedNotQualified) parts.push(`${res.skippedNotQualified} not Qualified`);
@@ -874,10 +888,16 @@ export function RawPostsPage() {
       activePhoneLookupIdsRef.current.size > 0 ||
       queuedPhoneLookupIdsRef.current.size > 0;
 
+    const PHONE_LOOKUP_BATCH_SIZE = 3;
     for (const id of freshIds) {
       queuedPhoneLookupIdsRef.current.add(id);
     }
-    phoneLookupQueueRef.current.push({ postIds: freshIds, fromSelection });
+    for (let i = 0; i < freshIds.length; i += PHONE_LOOKUP_BATCH_SIZE) {
+      phoneLookupQueueRef.current.push({
+        postIds: freshIds.slice(i, i + PHONE_LOOKUP_BATCH_SIZE),
+        fromSelection,
+      });
+    }
     syncPhoneLookupSets();
 
     if (alreadyBusy) {
@@ -910,10 +930,7 @@ export function RawPostsPage() {
         header: 'Name',
         size: 165,
         cell: ({ row }) => {
-          const wirelessTotal = (row.original.phone_lookup_results ?? []).reduce(
-            (sum, c) => sum + c.phones.length,
-            0,
-          );
+          const lookupSummary = summarizeLookupPhones(row.original.phone_lookup_results ?? []);
           const textPhones =
             row.original.status === 'Qualified'
               ? extractUsPhonesFromText(row.original.post_text)
@@ -955,17 +972,17 @@ export function RawPostsPage() {
                     #{textPhones.length}
                   </button>
                 )}
-                {row.original.phone_lookup_status === 'found' && wirelessTotal > 0 && (
+                {row.original.phone_lookup_status === 'found' && lookupSummary.total > 0 && (
                   <span
-                    title={`${wirelessTotal} wireless number${wirelessTotal === 1 ? '' : 's'} found`}
+                    title={formatPhoneLookupSummaryTitle(row.original.phone_lookup_results ?? [])}
                     className="font-mono-tabular text-[11px] text-[var(--accent)]"
                   >
-                    {wirelessTotal}#
+                    {lookupSummary.total}#
                   </span>
                 )}
                 {row.original.phone_lookup_status === 'not_found' && (
                   <span
-                    title="No wireless numbers found"
+                    title="No phone numbers found"
                     className="font-mono-tabular text-[11px] text-[var(--muted)]"
                   >
                     0#
@@ -2036,11 +2053,109 @@ export function RawPostsPage() {
               );
             })()}
 
-            {/* Wireless Phones (TruePeopleSearch / Apify) */}
+            {/* Phones & Historical Areas from Author Profile */}
+            {((drawerPost.profile_phone_numbers?.length ?? 0) > 0 ||
+              (drawerPost.historical_areas?.length ?? 0) > 0 ||
+              drawerPost.enrichment_status === 'completed' ||
+              drawerPost.enrichment_status === 'missing_post' ||
+              drawerPost.enrichment_status === 'failed') && (
+              <div className="border-t border-[var(--hairline)] pt-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--muted)]">
+                    Profile Check
+                    {drawerPost.profile_posts_scanned > 0 &&
+                      ` · ${drawerPost.profile_posts_scanned} posts scanned`}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
+                    {drawerPost.enrichment_status === 'completed' && drawerPost.enriched_at
+                      ? `Checked ${formatRelativeTime(drawerPost.enriched_at)}`
+                      : drawerPost.enrichment_status}
+                  </span>
+                </div>
+
+                {drawerPost.enrichment_error && (
+                  <div className="text-[12px] text-[var(--muted)]">
+                    {drawerPost.enrichment_error}
+                  </div>
+                )}
+
+                {(drawerPost.profile_phone_numbers?.length ?? 0) > 0 && (
+                  <ul className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] divide-y divide-[var(--hairline)] px-2.5">
+                    {drawerPost.profile_phone_numbers.map((ph) => (
+                      <li
+                        key={ph.e164 || ph.number}
+                        className="flex items-center justify-between gap-2 py-1.5"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="font-mono-tabular text-[12.5px] font-medium text-[var(--text)]">
+                            {ph.number}
+                          </span>
+                          {ph.count > 1 && (
+                            <span className="font-mono-tabular text-[11px] font-semibold text-[var(--status-ochre)]">
+                              ×{ph.count}
+                            </span>
+                          )}
+                          {Array.isArray(ph.sources) && ph.sources.length > 0 && (
+                            <span className="text-[11px] text-[var(--muted)] truncate">
+                              {ph.sources.join(', ')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={`Copy ${ph.number}`}
+                            onClick={() => void copyText(ph.number, 'Phone number')}
+                            className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                          >
+                            <Copy size={12} strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConvertInitialPhone(ph.number);
+                              setConvertPost(drawerPost);
+                            }}
+                            className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Use
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {(drawerPost.historical_areas?.length ?? 0) > 0 && (
+                  <div className="rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-subtle)] px-2.5 py-2 space-y-1">
+                    <div className="text-[11px] font-medium text-[var(--muted)]">
+                      Previous Areas on Profile
+                    </div>
+                    <ul className="space-y-0.5 text-[12px] text-[var(--text)]">
+                      {drawerPost.historical_areas.map((ha) => (
+                        <li key={ha.area} className="flex items-center justify-between gap-2">
+                          <span className="truncate">
+                            {ha.area}
+                            {ha.neighborhoodName ? ` · ${ha.neighborhoodName}` : ''}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] text-[var(--muted)] shrink-0">
+                            {ha.count}×{ha.lastSeenText ? ` · ${ha.lastSeenText}` : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Phones (TruePeopleSearch / Apify) */}
             <div className="border-t border-[var(--hairline)] pt-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-[var(--muted)]">
-                  Wireless Phones · TruePeopleSearch
+                  Phones · TruePeopleSearch
+                  {(drawerPost.phone_lookup_results?.length ?? 0) > 0 &&
+                    ` · ${Math.min(drawerPost.phone_lookup_results.length, 5)} profile${drawerPost.phone_lookup_results.length === 1 ? '' : 's'}`}
                 </span>
                 {drawerPost.phone_lookup_at && (
                   <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
@@ -2062,7 +2177,7 @@ export function RawPostsPage() {
                     <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--muted)]">
                       <span>
                         {drawerLookupState === 'active'
-                          ? 'Finding wireless phones…'
+                          ? 'Finding phones…'
                           : drawerLookupState === 'queued'
                             ? 'Queued for lookup…'
                             : 'Not looked up yet.'}
@@ -2077,14 +2192,14 @@ export function RawPostsPage() {
                           ? 'Finding…'
                           : drawerLookupState === 'queued'
                             ? 'Queued…'
-                            : 'Find Wireless Phones'}
+                            : 'Find Phones'}
                       </button>
                     </div>
                   );
                 })()
               ) : drawerPost.phone_lookup_status === 'not_found' ? (
                 <div className="text-[12px] text-[var(--muted)]">
-                  No wireless numbers found.
+                  No phone numbers found.
                 </div>
               ) : drawerPost.phone_lookup_status === 'error' ? (
                 (() => {
@@ -2110,109 +2225,17 @@ export function RawPostsPage() {
                   );
                 })()
               ) : (drawerPost.phone_lookup_results?.length ?? 0) === 0 ? (
-                <div className="text-[12px] text-[var(--muted)]">No wireless numbers found.</div>
+                <div className="text-[12px] text-[var(--muted)]">No phone numbers found.</div>
               ) : (
-                <div className="space-y-2.5">
-                  {drawerPost.phone_lookup_results.map((cand, idx) => (
-                    <div
-                      key={`${cand.personId || cand.fullName}-${idx}`}
-                      className="rounded-[4px] border border-[var(--hairline)] bg-[var(--bg)] p-2.5 space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[12px]">
-                        <div className="min-w-0 truncate">
-                          <span className="font-medium text-[var(--text)]">{cand.fullName}</span>
-                          {cand.age !== null && (
-                            <span className="text-[var(--muted)]"> · {cand.age}</span>
-                          )}
-                          {cand.livesIn && (
-                            <span className="text-[var(--muted)]"> · {cand.livesIn}</span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 font-mono-tabular text-[11px] text-[var(--muted)]">
-                          {cand.mostLikely && (
-                            <span className="text-[var(--accent)]">Most likely</span>
-                          )}
-                          {cand.matchConfidence !== null && (
-                            <span>{cand.matchConfidence}%</span>
-                          )}
-                          {cand.profileUrl && (
-                            <a
-                              href={cand.profileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label="Open TruePeopleSearch profile"
-                              className="text-[var(--muted)] hover:text-[var(--accent)]"
-                            >
-                              <ExternalLink size={12} strokeWidth={1.5} />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-
-                      <ul className="divide-y divide-[var(--hairline)]">
-                        {cand.phones.map((ph) => (
-                          <li
-                            key={ph.e164}
-                            className="flex items-center justify-between gap-2 py-1 first:pt-0.5 last:pb-0"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span
-                                  className={`font-mono-tabular text-[12.5px] ${
-                                    ph.isInactive
-                                      ? 'text-[var(--muted)] line-through'
-                                      : 'text-[var(--text)] font-medium'
-                                  }`}
-                                >
-                                  {ph.number}
-                                </span>
-                                <span className="font-mono-tabular text-[11px] text-[var(--muted)]">
-                                  {ph.lastReported ? `Last ${ph.lastReported}` : 'Last —'}
-                                </span>
-                                {ph.isPrimary && (
-                                  <span className="font-mono-tabular text-[11px] text-[var(--accent)]">
-                                    Primary
-                                  </span>
-                                )}
-                                {ph.isInactive && (
-                                  <span className="font-mono-tabular text-[11px] text-[var(--status-brick)]">
-                                    Inactive
-                                  </span>
-                                )}
-                              </div>
-                              {ph.carrier && (
-                                <div className="text-[11px] text-[var(--muted)] truncate">
-                                  {ph.carrier}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                aria-label={`Copy ${ph.number}`}
-                                onClick={() => void copyText(ph.number, 'Phone number')}
-                                className="p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
-                              >
-                                <Copy size={12} strokeWidth={1.5} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setConvertInitialPhone(ph.number);
-                                  setConvertPost(drawerPost);
-                                }}
-                                className="text-[11.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                              >
-                                Use
-                              </button>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
+                <PhoneLookupCandidates
+                  candidates={drawerPost.phone_lookup_results}
+                  mode="drawer"
+                  onCopyText={(text, label) => void copyText(text, label)}
+                  onUsePhone={(ph) => {
+                    setConvertInitialPhone(ph.number);
+                    setConvertPost(drawerPost);
+                  }}
+                />
               )}
             </div>
 
@@ -2249,9 +2272,36 @@ export function RawPostsPage() {
                 <dd>{drawerPost.area || '—'}</dd>
               </div>
               <div>
+                <dt className="text-[11px] text-[var(--muted)]">Neighborhood</dt>
+                <dd>{drawerPost.neighborhood_name || '—'}</dd>
+              </div>
+              <div>
                 <dt className="text-[11px] text-[var(--muted)]">Included Keyword</dt>
                 <dd className="font-mono-tabular">{drawerPost.included_keyword || '—'}</dd>
               </div>
+              {drawerPost.author_profile_url && (
+                <div className="col-span-2">
+                  <dt className="text-[11px] text-[var(--muted)]">Author Profile</dt>
+                  <dd className="mt-0.5 flex items-center gap-2">
+                    <a
+                      href={drawerPost.author_profile_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono-tabular text-[12px] text-[var(--accent)] hover:underline break-all"
+                    >
+                      {drawerPost.author_profile_url}
+                    </a>
+                    <button
+                      type="button"
+                      aria-label="Copy profile link"
+                      onClick={() => void copyText(drawerPost.author_profile_url || '', 'Profile link')}
+                      className="shrink-0 p-1 rounded-[4px] text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <Copy size={13} strokeWidth={1.5} />
+                    </button>
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-[11px] text-[var(--muted)]">Account</dt>
                 <dd>{drawerPost.account || '—'}</dd>

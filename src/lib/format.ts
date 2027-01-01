@@ -73,8 +73,11 @@ export interface ExtractedUsPhone {
 }
 
 const URL_RE = /https?:\/\/\S+/gi;
-const US_PHONE_IN_TEXT_RE =
-  /(?:^|[^\dA-Za-z])(?:\+?1[-.\s]?)?(?:\(([2-9]\d{2})\)|([2-9]\d{2}))[-.\s]?([2-9]\d{2})[-.\s]?(\d{4})(?=$|[^\dA-Za-z])/g;
+const PHONE_SEP = '(?:[ \\t]*[-.\\u2013\\u2014][ \\t]*|[ \\t]+)?';
+const US_PHONE_IN_TEXT_RE = new RegExp(
+  `(?:^|[^\\dA-Za-z])(?:\\+?1${PHONE_SEP})?(?:\\(([2-9]\\d{2})\\)|([2-9]\\d{2}))${PHONE_SEP}([2-9]\\d{2})${PHONE_SEP}(\\d{4})(?=$|[^\\dA-Za-z])`,
+  'g',
+);
 
 export function extractUsPhonesFromText(text: string | null | undefined): ExtractedUsPhone[] {
   if (!text) return [];
