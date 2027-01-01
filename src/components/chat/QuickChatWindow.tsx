@@ -13,12 +13,16 @@ import {
   Minus,
   RotateCcw,
   Send,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
   useCancelQueuedMessage,
   useChatBridgeStatus,
   useChatThread,
+  useCleanChatOutbox,
+  useClearChatConversation,
+  useDeleteOutboxMessage,
   useMarkChatRead,
   useSendChatMessage,
 } from '../../hooks/useChat';
@@ -121,18 +125,24 @@ function OutboxBubble({
   item,
   onCancel,
   onRetry,
+  onDelete,
   cancelling,
   retrying,
+  deleting,
 }: {
   item: ChatOutboxItem;
   onCancel: (item: ChatOutboxItem) => void;
   onRetry: (item: ChatOutboxItem) => void;
+  onDelete: (item: ChatOutboxItem) => void;
   cancelling: boolean;
   retrying: boolean;
+  deleting: boolean;
 }) {
   const failed = item.status === 'rejected';
   const unclear = item.status === 'ambiguous';
   const attachments = item.attachments ?? [];
+  const canDelete = item.status !== 'confirmed' && item.status !== 'canceled';
+
   return (
     <div className="flex flex-col items-end gap-1">
       <div
@@ -151,7 +161,7 @@ function OutboxBubble({
           hasBody={Boolean(item.body)}
         />
       </div>
-      <div className="flex items-center gap-2 text-[11px] text-[var(--muted)] px-1">
+      <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] text-[var(--muted)] px-1">
         {item.status === 'queued' && (
           <>
             <span className="inline-flex items-center gap-1">
@@ -160,7 +170,7 @@ function OutboxBubble({
             </span>
             <button
               type="button"
-              disabled={cancelling}
+              disabled={cancelling || deleting}
               onClick={() => onCancel(item)}
               className="underline hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
             >
@@ -187,7 +197,7 @@ function OutboxBubble({
             </span>
             <button
               type="button"
-              disabled={retrying}
+              disabled={retrying || deleting}
               onClick={() => onRetry(item)}
               className="inline-flex items-center gap-1 font-medium text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
             >
@@ -198,9 +208,21 @@ function OutboxBubble({
         )}
         {unclear && (
           <span className="inline-flex items-center gap-1 font-medium text-[var(--status-ochre)]">
-            <AlertTriangle size={11} />
-            Unclear if it was sent. Check your phone before sending again.
+            <AlertTriangle size={11} className="shrink-0" />
+            <span>Unclear if it was sent. Check your phone before sending again.</span>
           </span>
+        )}
+        {canDelete && item.status !== 'queued' && (
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => onDelete(item)}
+            title="Delete this stuck or unclear message from the queue"
+            className="inline-flex items-center gap-1 underline hover:text-[var(--status-brick)] cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 size={10} strokeWidth={2} />
+            <span>{deleting ? 'Deleting…' : 'Delete'}</span>
+          </button>
         )}
       </div>
     </div>
@@ -304,9 +326,14 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
   const bridge = useChatBridgeStatus();
   const send = useSendChatMessage(chat.phone);
   const cancel = useCancelQueuedMessage();
+  const deleteOutbox = useDeleteOutboxMessage(chat.phone);
+  const cleanOutbox = useCleanChatOutbox(chat.phone);
+  const clearChat = useClearChatConversation(chat.phone);
   const markRead = useMarkChatRead(chat.phone);
 
   const [minimized, setMinimized] = useState(false);
+  const [cleanMenuMode, setCleanMenuMode] = useState<'closed' | 'menu' | 'confirm-clear'>('closed');
+  const [deletingOutboxId, setDeletingOutboxId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [stagedFiles, setStagedFiles] = useState<Array<{ id: string; file: File; previewUrl: string }>>([]);
   const [uploadingMedia, setUploadingMedia] = useState(false);
@@ -508,6 +535,41 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
     );
   };
 
+  const handleDeleteOutbox = (item: ChatOutboxItem) => {
+    setDeletingOutboxId(item.id);
+    deleteOutbox.mutate(item, {
+      onSuccess: () => toast('Message deleted'),
+      onError: (err) => toast(err instanceof Error ? err.message : 'Could not delete message', 'error'),
+      onSettled: () => setDeletingOutboxId((cur) => (cur === item.id ? null : cur)),
+    });
+  };
+
+  const handleCleanOutbox = () => {
+    if (!conv?.id) return;
+    cleanOutbox.mutate(conv.id, {
+      onSuccess: () => {
+        setCleanMenuMode('closed');
+        toast('Cleaned pending and stuck messages');
+      },
+      onError: (err) => toast(err instanceof Error ? err.message : 'Could not clean chat queue', 'error'),
+    });
+  };
+
+  const handleClearChat = () => {
+    if (!conv?.id) return;
+    clearChat.mutate(conv.id, {
+      onSuccess: () => {
+        setCleanMenuMode('closed');
+        isNearBottomRef.current = true;
+        setShowJumpToLatest(false);
+        toast('Chat cleared');
+      },
+      onError: (err) => toast(err instanceof Error ? err.message : 'Could not clear chat', 'error'),
+    });
+  };
+
+  const hasAnythingToClean = Boolean(conv) || messageList.length > 0 || pending.length > 0;
+
   const handleCopyPhone = async () => {
     try {
       await navigator.clipboard.writeText(formatUsPhoneDisplay(chat.phone));
@@ -578,6 +640,10 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
+            if (cleanMenuMode !== 'closed') {
+              setCleanMenuMode('closed');
+              return;
+            }
             onClose();
           }
         }}
@@ -657,11 +723,32 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
+              disabled={!hasAnythingToClean || cleanOutbox.isPending || clearChat.isPending}
+              aria-label="Clean or clear chat"
+              title="Clean or clear chat"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (minimized) setMinimized(false);
+                setCleanMenuMode((cur) =>
+                  cur === 'closed' ? (pending.length > 0 ? 'menu' : 'confirm-clear') : 'closed',
+                );
+              }}
+              className={`inline-flex h-7 w-7 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg transition-ui cursor-pointer disabled:pointer-events-none disabled:opacity-40 ${
+                cleanMenuMode !== 'closed'
+                  ? 'bg-[var(--status-brick)]/15 text-[var(--status-brick)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--status-brick)]'
+              }`}
+            >
+              <Trash2 size={14} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
               aria-label={minimized ? 'Expand chat' : 'Minimize chat'}
               title={minimized ? 'Expand chat' : 'Minimize chat'}
               onClick={(e) => {
                 e.stopPropagation();
                 setMinimized((v) => !v);
+                setCleanMenuMode('closed');
               }}
               className="inline-flex h-7 w-7 max-md:h-11 max-md:w-11 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text)] transition-ui cursor-pointer"
             >
@@ -688,6 +775,78 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
 
         {!minimized && (
           <>
+            {cleanMenuMode !== 'closed' && (
+              <div className="shrink-0 border-b border-[var(--hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-[12px]">
+                {cleanMenuMode === 'menu' ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text)]">Clean or clear chat</span>
+                      <button
+                        type="button"
+                        onClick={() => setCleanMenuMode('closed')}
+                        className="text-[11px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pending.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={cleanOutbox.isPending || clearChat.isPending}
+                          onClick={handleCleanOutbox}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 size={11.5} strokeWidth={1.75} className="text-[var(--status-ochre)]" />
+                          <span>
+                            {cleanOutbox.isPending
+                              ? 'Cleaning…'
+                              : `Clean stuck & unclear (${pending.length})`}
+                          </span>
+                        </button>
+                      )}
+                      {conv && (
+                        <button
+                          type="button"
+                          disabled={cleanOutbox.isPending || clearChat.isPending}
+                          onClick={() => setCleanMenuMode('confirm-clear')}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--status-brick)]/40 bg-[var(--status-brick)]/10 px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-brick)] hover:bg-[var(--status-brick)]/20 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 size={11.5} strokeWidth={1.75} />
+                          <span>Clear entire chat</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <p className="text-[11.5px] leading-snug text-[var(--text)]">
+                      Clear all messages and queue for this chat in CRM? Messages on your phone will not be deleted.
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={clearChat.isPending}
+                        onClick={() => setCleanMenuMode('closed')}
+                        className="rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] text-[var(--muted)] hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearChat.isPending}
+                        onClick={handleClearChat}
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--status-brick)] px-2.5 py-1 text-[11.5px] font-medium text-white hover:opacity-90 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 size={11.5} strokeWidth={1.75} />
+                        <span>{clearChat.isPending ? 'Clearing…' : 'Delete chat'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {!online && (
               <div className="flex shrink-0 items-start gap-2 border-b border-[var(--hairline)] bg-[var(--status-ochre)]/12 px-3.5 py-2 text-[11.5px] text-[var(--text)]">
                 <AlertTriangle size={13} className="mt-0.5 shrink-0 text-[var(--status-ochre)]" />
@@ -741,6 +900,7 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
                     item={o}
                     cancelling={cancel.isPending}
                     retrying={send.isPending}
+                    deleting={deletingOutboxId === o.id}
                     onCancel={(item) =>
                       cancel.mutate(item, {
                         onError: (err) =>
@@ -748,6 +908,7 @@ export function QuickChatWindow({ chat, index, narrow, onClose }: QuickChatWindo
                       })
                     }
                     onRetry={handleRetryOutbox}
+                    onDelete={handleDeleteOutbox}
                   />
                 ))}
               </div>

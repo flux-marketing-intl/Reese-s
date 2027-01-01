@@ -272,6 +272,65 @@ export function useCancelQueuedMessage() {
   });
 }
 
+export function useDeleteOutboxMessage(phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (item: ChatOutboxItem) => {
+      const { error } = await supabase
+        .from('chat_outbox')
+        .delete()
+        .eq('id', item.id)
+        .in('status', ['queued', 'sending', 'accepted', 'rejected', 'ambiguous', 'canceled']);
+      if (error) throw error;
+    },
+    onSettled: (_data, _err, item) => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'outbox', item.conversation_id] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', phone] });
+    },
+  });
+}
+
+export function useCleanChatOutbox(phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (conversationId: string) => {
+      const { error } = await supabase
+        .from('chat_outbox')
+        .delete()
+        .eq('conversation_id', conversationId)
+        .in('status', ['queued', 'sending', 'accepted', 'rejected', 'ambiguous', 'canceled']);
+      if (error) throw error;
+    },
+    onSettled: (_data, _err, conversationId) => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'outbox', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', phone] });
+    },
+  });
+}
+
+export function useClearChatConversation(phone: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (conversationId: string) => {
+      const { error } = await supabase
+        .from('chat_conversations')
+        .delete()
+        .eq('id', conversationId);
+      if (error) throw error;
+    },
+    onSuccess: (_data, conversationId) => {
+      queryClient.setQueryData(['chat', 'conversation', phone], null);
+      queryClient.setQueryData(['chat', 'messages', conversationId], []);
+      queryClient.setQueryData(['chat', 'outbox', conversationId], []);
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'summary', phone] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'conversation', phone] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'messages', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'outbox', conversationId] });
+      void queryClient.invalidateQueries({ queryKey: ['technicians_list', true, true] });
+    },
+  });
+}
+
 export function useMarkChatRead(phone: string) {
   const queryClient = useQueryClient();
   return useMutation({
