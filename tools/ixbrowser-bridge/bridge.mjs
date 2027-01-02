@@ -12,6 +12,12 @@ const PROFILE_OPEN_ARGS = [
   '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding',
 ];
+const MIN_LAUNCH_SPACING_MS = 2500;
+const LAUNCH_DEDUPE_COOLDOWN_MS = 15_000;
+const inFlightLaunches = new Map();
+const recentLaunchAt = new Map();
+let launchQueueTail = Promise.resolve();
+let lastLaunchStartedAt = 0;
 
 function corsHeaders() {
   return {
@@ -166,16 +172,70 @@ async function readOpenedProfileIdSet() {
         if (pid) idSet.add(pid);
       }
     } catch (err) {
-      throw openedProfilesError('profile-mapping', 'Could not match open ixBrowser processes to profiles.', err);
+      console.warn('[ixBrowser opened] profile-mapping fallback warning:', err?.message || err);
     }
   } else if (!procScan.ok) {
-    throw openedProfilesError('windows-process-scan', 'Could not scan Windows for open ixBrowser processes.', procScan.error);
+    console.warn('[ixBrowser opened] windows-process-scan fallback warning:', procScan.error?.message || procScan.error);
   }
 
   return idSet;
 }
 
+function launchProfileSerialized(profileId) {
+  const key = String(profileId).trim();
+  if (inFlightLaunches.has(key)) {
+    return inFlightLaunches.get(key);
+  }
+
+  const task = launchQueueTail
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const openedIds = await getOpenedProfileIdSet();
+        if (openedIds.has(key)) {
+          return { alreadyOpen: true, profile_id: profileId };
+        }
+      } catch {
+        // Proceed when /opened is temporarily unavailable; cooldown check below still protects rapid retries
+      }
+
+      const recentAt = recentLaunchAt.get(key) || 0;
+      if (Date.now() - recentAt < LAUNCH_DEDUPE_COOLDOWN_MS) {
+        return { alreadyOpen: true, deduplicated: true, profile_id: profileId };
+      }
+
+      const waitMs = Math.max(0, MIN_LAUNCH_SPACING_MS - (Date.now() - lastLaunchStartedAt));
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+
+      lastLaunchStartedAt = Date.now();
+      recentLaunchAt.set(key, lastLaunchStartedAt);
+      try {
+        return await callIxApi('/profile-open', {
+          profile_id: profileId,
+          cookies_backup: false,
+          load_profile_info_page: true,
+          args: PROFILE_OPEN_ARGS,
+        });
+      } catch (err) {
+        if (err?.cause?.code === 'ECONNREFUSED' || /ECONNREFUSED/i.test(String(err?.message || ''))) {
+          recentLaunchAt.delete(key);
+        }
+        throw err;
+      }
+    });
+
+  launchQueueTail = task.then(() => undefined, () => undefined);
+  const wrapped = task.finally(() => {
+    inFlightLaunches.delete(key);
+  });
+  inFlightLaunches.set(key, wrapped);
+  return wrapped;
+}
+
 async function closeProfileById(profileId) {
+  recentLaunchAt.delete(String(profileId).trim());
   let apiData = {};
   let apiErr = null;
   try {
@@ -269,11 +329,11 @@ async function listOpenWindowsByCachePath() {
 
   try {
     const psScript =
-      "Get-CimInstance Win32_Process -ErrorAction Stop -Filter \"Name = 'chrome.exe'\" | Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
+      "Get-CimInstance Win32_Process -ErrorAction Stop -Filter \"Name = 'chrome.exe' AND NOT CommandLine LIKE '%--type=%'\" | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress";
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', psScript],
-      { windowsHide: true, timeout: 8000 },
+      { windowsHide: true, timeout: 12000 },
     );
     const trimmed = String(stdout || '').trim();
     if (!trimmed) return { ok: true, byCachePath };
@@ -386,12 +446,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: 'Missing profile_id' });
         return;
       }
-      const data = await callIxApi('/profile-open', {
-        profile_id: profileId,
-        cookies_backup: false,
-        load_profile_info_page: true,
-        args: PROFILE_OPEN_ARGS,
-      });
+      const data = await launchProfileSerialized(profileId);
       sendJson(res, 200, { ok: true, data });
       return;
     }

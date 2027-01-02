@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { fetchOpenedIxProfileIds } from '../lib/ixbrowser';
-import { launchIxProfileWithRetry, recordBrowserProfileLaunch } from '../lib/profileLaunch';
+import { fetchOpenedIxProfileIds, launchIxBrowserProfile } from '../lib/ixbrowser';
+import { recordBrowserProfileLaunch } from '../lib/profileLaunch';
 import {
   BATCH_MAX_CONCURRENT,
   LAUNCH_STAGGER_MS,
@@ -99,6 +99,41 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
     [toast],
   );
 
+  const launchSingleSafe = useCallback(async (ixId: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await launchIxBrowserProfile(ixId);
+      return { ok: true };
+    } catch (firstErr) {
+      const probe = await fetchOpenedIxProfileIds();
+      if (probe.ok && probe.ids.has(ixId)) {
+        return { ok: true };
+      }
+      await sleep(2000);
+      const probeAfterWait = await fetchOpenedIxProfileIds();
+      if (probeAfterWait.ok && probeAfterWait.ids.has(ixId)) {
+        return { ok: true };
+      }
+      try {
+        await launchIxBrowserProfile(ixId);
+        return { ok: true };
+      } catch (retryErr) {
+        const probeFinal = await fetchOpenedIxProfileIds();
+        if (probeFinal.ok && probeFinal.ids.has(ixId)) {
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error:
+            retryErr instanceof Error
+              ? retryErr.message
+              : firstErr instanceof Error
+                ? firstErr.message
+                : 'Launch failed',
+        };
+      }
+    }
+  }, []);
+
   const pumpBatchQueue = useCallback(async () => {
     if (pumpInFlightRef.current) return;
     pumpInFlightRef.current = true;
@@ -120,11 +155,12 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
 
         const { nextState, item } = dequeueNextBatchItem(batchRef.current);
         if (!item) break;
+        const ixId = String(item.ix_profile_id);
+        markProfilePendingOpen(ixId, 20_000);
         batchRef.current = nextState;
         setBatchState(nextState);
 
-        const ixId = String(item.ix_profile_id);
-        const res = await launchIxProfileWithRetry(ixId, 2, 1500);
+        const res = await launchSingleSafe(ixId);
 
         // User may have clicked Stop Queue while this launch was in flight
         if (res.ok) {
@@ -133,7 +169,7 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
           batchRef.current = afterSuccess;
           setBatchState(afterSuccess);
 
-          markProfilePendingOpen(ixId, 10_000);
+          markProfilePendingOpen(ixId, 15_000);
 
           const fullProfile = profileLookupRef.current.get(item.id) ?? {
             id: item.id,
@@ -151,6 +187,7 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
             await sleep(LAUNCH_STAGGER_MS);
           }
         } else {
+          clearProfilePendingOpen(ixId);
           const prevStatus = batchRef.current.status;
           const afterFail = markBatchLaunchFailed(
             batchRef.current,
@@ -168,7 +205,16 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
     } finally {
       pumpInFlightRef.current = false;
     }
-  }, [actorEmail, actorName, markProfilePendingOpen, notifyBatchFinishedIfChanged, queryClient, toast]);
+  }, [
+    actorEmail,
+    actorName,
+    clearProfilePendingOpen,
+    launchSingleSafe,
+    markProfilePendingOpen,
+    notifyBatchFinishedIfChanged,
+    queryClient,
+    toast,
+  ]);
 
   const pollOpenedProfiles = useCallback(async (): Promise<Set<string> | null> => {
     const res = await fetchOpenedIxProfileIds();
@@ -272,48 +318,63 @@ export function ProfileBatchProvider({ children }: { children: React.ReactNode }
     };
   }, [queryClient, refreshOpenedProfiles]);
 
+  const startBatchLockRef = useRef<Promise<void>>(Promise.resolve());
+
   const startBatchProfiles = useCallback(
     async (profiles: BrowserProfile[]) => {
       if (!profiles.length) return;
-      for (const p of profiles) {
-        profileLookupRef.current.set(p.id, p);
-      }
+      const run = startBatchLockRef.current
+        .catch(() => {})
+        .then(async () => {
+          for (const p of profiles) {
+            profileLookupRef.current.set(p.id, p);
+          }
 
-      const freshOpened = await refreshOpenedProfiles();
-      if (!freshOpened) {
-        toast('Could not verify open profiles. Check the ixBrowser Local API and bridge.', 'error');
-        return;
-      }
+          const freshOpened = await refreshOpenedProfiles();
+          if (!freshOpened) {
+            toast('Could not verify open profiles. Check the ixBrowser Local API and bridge.', 'error');
+            return;
+          }
 
-      const { nextState, addedCount, skippedInactive, preOpenedCount } = startOrAppendBatch(
-        batchRef.current,
-        profiles,
-        freshOpened,
-        BATCH_MAX_CONCURRENT,
-        Date.now(),
-      );
+          const now = Date.now();
+          const occupied = new Set(freshOpened);
+          for (const [id, until] of pendingOpenUntilRef.current.entries()) {
+            if (until > now) occupied.add(id);
+          }
 
-      batchRef.current = nextState;
-      setBatchState(nextState);
+          const { nextState, addedCount, skippedInactive, preOpenedCount } = startOrAppendBatch(
+            batchRef.current,
+            profiles,
+            occupied,
+            BATCH_MAX_CONCURRENT,
+            now,
+          );
 
-      if (addedCount === 0) {
-        if (skippedInactive > 0) {
-          toast('Selected profiles are inactive. Set profiles to Active first.', 'error');
-        } else {
-          toast('Selected profiles are already in the active batch.');
-        }
-        return;
-      }
+          batchRef.current = nextState;
+          setBatchState(nextState);
 
-      const notes: string[] = [];
-      notes.push(
-        `Queued ${addedCount} ${addedCount === 1 ? 'profile' : 'profiles'} (max ${BATCH_MAX_CONCURRENT} concurrent)`,
-      );
-      if (preOpenedCount > 0) notes.push(`${preOpenedCount} already open`);
-      if (skippedInactive > 0) notes.push(`${skippedInactive} inactive skipped`);
-      toast(notes.join(' · '));
+          if (addedCount === 0) {
+            if (skippedInactive > 0) {
+              toast('Selected profiles are inactive. Set profiles to Active first.', 'error');
+            } else {
+              toast('Selected profiles are already in the active batch.');
+            }
+            return;
+          }
 
-      void pumpBatchQueue();
+          const notes: string[] = [];
+          notes.push(
+            `Queued ${addedCount} ${addedCount === 1 ? 'profile' : 'profiles'} (max ${BATCH_MAX_CONCURRENT} concurrent)`,
+          );
+          if (preOpenedCount > 0) notes.push(`${preOpenedCount} already open`);
+          if (skippedInactive > 0) notes.push(`${skippedInactive} inactive skipped`);
+          toast(notes.join(' · '));
+
+          void pumpBatchQueue();
+        });
+
+      startBatchLockRef.current = run;
+      await run;
     },
     [pumpBatchQueue, refreshOpenedProfiles, toast],
   );

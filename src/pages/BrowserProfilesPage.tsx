@@ -115,6 +115,8 @@ export function BrowserProfilesPage() {
   const [downloadingBridge, setDownloadingBridge] = useState(false);
   const [syncingIx, setSyncingIx] = useState(false);
   const [stoppingProfileId, setStoppingProfileId] = useState<string | null>(null);
+  const [launchingProfileIds, setLaunchingProfileIds] = useState<Set<string>>(() => new Set());
+  const launchingIdsRef = useRef<Set<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<
     { mode: 'single'; profile: BrowserProfile } | { mode: 'bulk'; ids: string[] } | null
   >(null);
@@ -262,13 +264,20 @@ export function BrowserProfilesPage() {
         toast('Inactive profiles cannot be launched. Set status to Active first.', 'error');
         return;
       }
+      const ixId = String(p.ix_profile_id);
+      if (openedProfileIds.has(ixId) || launchingIdsRef.current.has(ixId)) {
+        toast(`${p.profile_name} is already open or launching.`);
+        return;
+      }
       if (batchState.status === 'running') {
         await startBatchProfiles([p]);
         return;
       }
+      launchingIdsRef.current.add(ixId);
+      setLaunchingProfileIds(new Set(launchingIdsRef.current));
+      markProfilePendingOpen(ixId, 15_000);
       try {
         await launchIxBrowserProfile(p.ix_profile_id);
-        markProfilePendingOpen(p.ix_profile_id, 8000);
         window.setTimeout(() => void refreshOpenedProfiles(), 1800);
         const who = profile?.full_name || user?.email?.split('@')[0] || 'Unknown';
         const recorded = await recordBrowserProfileLaunch(
@@ -285,12 +294,18 @@ export function BrowserProfilesPage() {
         void queryClient.invalidateQueries({ queryKey: ['browser_profiles_list'] });
         void queryClient.invalidateQueries({ queryKey: ['browser_profiles_map'] });
       } catch (err) {
+        clearProfilePendingOpen(ixId);
         toast(err instanceof Error ? err.message : 'Failed to launch ixBrowser profile', 'error');
+      } finally {
+        launchingIdsRef.current.delete(ixId);
+        setLaunchingProfileIds(new Set(launchingIdsRef.current));
       }
     },
     [
       batchState.status,
+      clearProfilePendingOpen,
       markProfilePendingOpen,
+      openedProfileIds,
       profile?.email,
       profile?.full_name,
       queryClient,
@@ -849,16 +864,22 @@ export function BrowserProfilesPage() {
               ) : (
                 <span
                   className="inline-flex"
-                  title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+                  title={
+                    !p.is_active
+                      ? 'Set profile Active to launch'
+                      : launchingProfileIds.has(String(p.ix_profile_id))
+                        ? 'Launch in progress'
+                        : 'Launch in ixBrowser'
+                  }
                 >
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={!p.is_active}
+                    disabled={!p.is_active || launchingProfileIds.has(String(p.ix_profile_id))}
                     onClick={() => void handleLaunch(p)}
                   >
                     <Rocket size={12} strokeWidth={1.5} />
-                    <span>Launch</span>
+                    <span>{launchingProfileIds.has(String(p.ix_profile_id)) ? 'Launching…' : 'Launch'}</span>
                   </Button>
                 </span>
               )}
@@ -888,7 +909,17 @@ export function BrowserProfilesPage() {
         },
       },
     ],
-    [handleDelete, handleLaunch, handleStop, handleToggleActive, handleUpdatePriority, isAdmin, openedProfileIds, stoppingProfileId],
+    [
+      handleDelete,
+      handleLaunch,
+      handleStop,
+      handleToggleActive,
+      handleUpdatePriority,
+      isAdmin,
+      launchingProfileIds,
+      openedProfileIds,
+      stoppingProfileId,
+    ],
   );
 
   const selectedArray = Array.from(selectedIds).map(String);
@@ -1292,19 +1323,25 @@ export function BrowserProfilesPage() {
                   ) : (
                     <span
                       className="inline-flex shrink-0"
-                      title={p.is_active ? 'Launch in ixBrowser' : 'Set profile Active to launch'}
+                      title={
+                        !p.is_active
+                          ? 'Set profile Active to launch'
+                          : launchingProfileIds.has(String(p.ix_profile_id))
+                            ? 'Launch in progress'
+                            : 'Launch in ixBrowser'
+                      }
                     >
                       <Button
                         size="sm"
                         variant="primary"
-                        disabled={!p.is_active}
+                        disabled={!p.is_active || launchingProfileIds.has(String(p.ix_profile_id))}
                         onClick={(e) => {
                           e.stopPropagation();
                           void handleLaunch(p);
                         }}
                       >
                         <Rocket size={12} strokeWidth={1.5} />
-                        <span>Launch</span>
+                        <span>{launchingProfileIds.has(String(p.ix_profile_id)) ? 'Launching…' : 'Launch'}</span>
                       </Button>
                     </span>
                   )}
