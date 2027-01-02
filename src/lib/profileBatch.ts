@@ -3,7 +3,7 @@ import type { BrowserProfile } from '../types/database';
 export const BATCH_MAX_CONCURRENT = 6;
 export const STARTUP_TIMEOUT_MS = 90_000;
 export const CLOSE_CONFIRM_POLLS = 2;
-export const LAUNCH_STAGGER_MS = 3500;
+export const LAUNCH_STAGGER_MS = 4000;
 
 export type BatchProfileRef = Pick<
   BrowserProfile,

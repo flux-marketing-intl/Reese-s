@@ -1,6 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { runAiClassificationEngine } from '../_shared/ai-classifier.ts';
+import { extractUsPhonesFromText, isIncompletePersonName } from '../_shared/phone-extract.ts';
 import {
   enforceRateLimit,
   getClientIpKey,
@@ -528,7 +529,7 @@ Deno.serve(async (req: Request) => {
     let existingQuery = adminClient
       .from('raw_posts')
       .select(
-        'id, post_link, post_text, area, neighborhood_name, post_images, author_profile_url, section, section_changed_by_name, enrichment_status',
+        'id, name, status, post_link, post_text, area, neighborhood_name, post_images, author_profile_url, section, section_changed_by_name, enrichment_status, profile_phone_numbers',
       );
     existingQuery = rawPostIdNum > 0
       ? existingQuery.eq('id', rawPostIdNum)
@@ -551,6 +552,7 @@ Deno.serve(async (req: Request) => {
     };
 
     let movedBackToAllPosts = false;
+    let movedToNumberNotFound = false;
     let nextSection = existingRow.section;
 
     if (enrichmentStatus === 'completed') {
@@ -606,15 +608,47 @@ Deno.serve(async (req: Request) => {
         body.profilePostsScanned ?? body.profile_posts_scanned,
       );
 
-      if (
-        existingRow.section === 'Number Not Found' &&
-        existingRow.section_changed_by_name === 'System (AI · incomplete name, no phone)' &&
-        sanitizedPhones.length > 0
+      const finalPostText = String(updatePatch.post_text ?? existingRow.post_text ?? '').trim();
+      const hasAnyPhone =
+        extractUsPhonesFromText(finalPostText).length > 0 || sanitizedPhones.length > 0;
+
+      if (hasAnyPhone) {
+        if (
+          existingRow.section === 'Number Not Found' &&
+          (existingRow.section_changed_by_name === 'System (AI · incomplete name, no phone)' ||
+            existingRow.section_changed_by_name === 'System (profile enrichment · incomplete name, no phone)')
+        ) {
+          updatePatch.section = 'All Posts';
+          updatePatch.section_changed_by_name = 'System (profile enrichment · phone found)';
+          nextSection = 'All Posts';
+          movedBackToAllPosts = true;
+        }
+      } else if (
+        existingRow.status === 'Qualified' &&
+        existingRow.section === 'All Posts' &&
+        isIncompletePersonName(existingRow.name)
       ) {
-        updatePatch.section = 'All Posts';
-        updatePatch.section_changed_by_name = 'System (profile enrichment · phone found)';
-        nextSection = 'All Posts';
-        movedBackToAllPosts = true;
+        updatePatch.section = 'Number Not Found';
+        updatePatch.section_changed_by_name = 'System (profile enrichment · incomplete name, no phone)';
+        nextSection = 'Number Not Found';
+        movedToNumberNotFound = true;
+      }
+    } else if (enrichmentStatus === 'missing_post') {
+      const existingProfilePhones = Array.isArray(existingRow.profile_phone_numbers)
+        ? existingRow.profile_phone_numbers.length
+        : 0;
+      const hasAnyPhone =
+        extractUsPhonesFromText(existingRow.post_text).length > 0 || existingProfilePhones > 0;
+      if (
+        !hasAnyPhone &&
+        existingRow.status === 'Qualified' &&
+        existingRow.section === 'All Posts' &&
+        isIncompletePersonName(existingRow.name)
+      ) {
+        updatePatch.section = 'Number Not Found';
+        updatePatch.section_changed_by_name = 'System (profile enrichment · incomplete name, no phone)';
+        nextSection = 'Number Not Found';
+        movedToNumberNotFound = true;
       }
     }
 
@@ -635,6 +669,7 @@ Deno.serve(async (req: Request) => {
       enrichmentStatus,
       section: nextSection,
       movedBackToAllPosts,
+      movedToNumberNotFound,
     });
   }
 

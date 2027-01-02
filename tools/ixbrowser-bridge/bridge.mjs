@@ -12,7 +12,7 @@ const PROFILE_OPEN_ARGS = [
   '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding',
 ];
-const MIN_LAUNCH_SPACING_MS = 2500;
+const MIN_LAUNCH_SPACING_MS = 3000;
 const LAUNCH_DEDUPE_COOLDOWN_MS = 15_000;
 const inFlightLaunches = new Map();
 const recentLaunchAt = new Map();

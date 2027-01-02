@@ -7,6 +7,9 @@ export interface RawPostRow {
   status: string;
   section: string;
   duplicate_detected: boolean;
+  mm_run_id?: string | null;
+  enrichment_status?: string | null;
+  profile_phone_numbers?: unknown;
 }
 
 export interface EngineResult {
@@ -300,19 +303,36 @@ export async function runAiClassificationEngine(
     }
     const { data: nameRows, error: ne } = await db
       .from('raw_posts')
-      .select('id, name')
+      .select('id, name, mm_run_id, enrichment_status, profile_phone_numbers')
       .in('id', claimedPosts.map((p) => p.id));
     if (!ne && Array.isArray(nameRows)) {
-      const nameById = new Map<number, string>();
-      for (const nr of nameRows as Array<{ id: number; name: string | null }>) {
-        nameById.set(Number(nr.id), nr.name ?? '');
+      const metaById = new Map<
+        number,
+        { name: string; mm_run_id: string | null; enrichment_status: string | null; profile_phone_numbers: unknown }
+      >();
+      for (const nr of nameRows as Array<{
+        id: number;
+        name: string | null;
+        mm_run_id: string | null;
+        enrichment_status: string | null;
+        profile_phone_numbers: unknown;
+      }>) {
+        metaById.set(Number(nr.id), {
+          name: nr.name ?? '',
+          mm_run_id: nr.mm_run_id ?? null,
+          enrichment_status: nr.enrichment_status ?? null,
+          profile_phone_numbers: nr.profile_phone_numbers ?? null,
+        });
       }
-      claimedPosts = claimedPosts.map((p) => ({ ...p, name: nameById.get(p.id) ?? '' }));
+      claimedPosts = claimedPosts.map((p) => {
+        const meta = metaById.get(p.id);
+        return meta ? { ...p, ...meta } : { ...p, name: '' };
+      });
     }
   } else {
     const { data: posts, error: pe } = await db
       .from('raw_posts')
-      .select('id, name, post_text, status, section, duplicate_detected')
+      .select('id, name, post_text, status, section, duplicate_detected, mm_run_id, enrichment_status, profile_phone_numbers')
       .in('id', opts.postIds ?? []);
     if (pe) throw new Error(pe.message);
     const eligible: RawPostRow[] = [];
@@ -379,8 +399,21 @@ export async function runAiClassificationEngine(
           if (!post) throw new Error('Invalid batch index in AI output: ' + r.id);
           if (r.lead === 'yes') {
             const hasPhoneInText = extractUsPhonesFromText(post.post_text).length > 0;
+            const hasProfilePhone =
+              Array.isArray(post.profile_phone_numbers) && post.profile_phone_numbers.length > 0;
             const incompleteName = isIncompletePersonName(post.name);
-            if (!hasPhoneInText && incompleteName && post.section === 'All Posts') {
+            const awaitingProfileCheck =
+              Boolean(String(post.mm_run_id ?? '').trim()) &&
+              (!post.enrichment_status ||
+                post.enrichment_status === 'not_applicable' ||
+                post.enrichment_status === 'pending');
+            if (
+              !hasPhoneInText &&
+              !hasProfilePhone &&
+              !awaitingProfileCheck &&
+              incompleteName &&
+              post.section === 'All Posts'
+            ) {
               yMoveNoNumberIds.push(post.id);
             } else {
               yWithPhoneOrMovedIds.push(post.id);
